@@ -648,7 +648,7 @@ export function StorefrontPage() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 shrink-0">
-                <PWAInstallButton label="Install Aplikasi" variant="subtle" />
+                <PWAInstallButton label="Download Aplikasi" variant="subtle" />
                 <a
                   href={`https://wa.me/${formatWhatsappForUrl(settings.whatsappNumber)}`}
                   target="_blank"

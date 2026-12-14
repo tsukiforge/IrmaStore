@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bell, Menu, X } from 'lucide-react';
 import { AnnouncementRecord } from '../types/store';
 import { formatTimestamp } from '../utils/format';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface NavbarProps {
   onOpenTracker: () => void;
@@ -148,6 +149,10 @@ export function Navbar({
             )}
           </div>
 
+          <div className="hidden lg:block">
+            <PWAInstallButton label="Download App" variant="subtle" />
+          </div>
+
           <button
             type="button"
             onClick={onOpenTracker}
@@ -180,7 +185,8 @@ export function Navbar({
               {item.label}
             </a>
           ))}
-          <div className="pt-2">
+          <div className="pt-2 space-y-2">
+            <PWAInstallButton label="Download Aplikasi" variant="subtle" className="w-full py-2.5" />
             <button
               type="button"
               onClick={() => {
