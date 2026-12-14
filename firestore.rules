@@ -36,7 +36,10 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() && (
         isBootstrappedAdmin() ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+        )
       );
     }
 
@@ -46,7 +49,7 @@ service cloud.firestore {
         data.keys().hasOnly(['email', 'name', 'role', 'createdAt']) &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
-        data.role == 'admin' &&
+        data.role in ['pending', 'admin'] &&
         data.createdAt is timestamp &&
         isValidId(adminId);
     }
@@ -181,18 +184,40 @@ service cloud.firestore {
 
     // ---- Collection Rules ----
 
-    // 1. Admins (Verified admins only; self-bootstrap only for verified runtime owner email)
+    // 1. Admins (Auto-register Google users as 'pending' only; strict anti-bypass role escalation protection)
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && (isSignedIn() && request.auth.uid == adminId || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(adminId) &&
         isValidAdmin(incoming(), adminId) &&
         incoming().createdAt == request.time &&
-        ((isBootstrappedAdmin() && request.auth.uid == adminId && incoming().email == request.auth.token.email) || isAdmin());
-      allow update: if isValidId(adminId) && isAdmin() &&
+        (
+          // Bootstrapped owner can create their own admin document
+          (
+            isBootstrappedAdmin() &&
+            request.auth.uid == adminId &&
+            incoming().email == request.auth.token.email &&
+            incoming().role == 'admin'
+          ) ||
+          // Any verified Google user can ONLY self-register with role == 'pending' (never 'admin')
+          (
+            isVerifiedEmail() &&
+            request.auth.uid == adminId &&
+            incoming().email == request.auth.token.email &&
+            incoming().role == 'pending'
+          ) ||
+          // Existing verified owner/admin
+          isBootstrappedAdmin()
+        );
+      allow update: if isValidId(adminId) &&
         isValidAdmin(incoming(), adminId) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email']);
+        (
+          // Only bootstrapped owner can promote/demote role
+          (isBootstrappedAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'role'])) ||
+          // Regular admin can only update name/email (cannot change role)
+          (isAdmin() && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email']))
+        );
       allow delete: if isValidId(adminId) && isBootstrappedAdmin() && adminId != request.auth.uid;
     }
 

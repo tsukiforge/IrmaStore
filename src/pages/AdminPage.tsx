@@ -162,8 +162,9 @@ export function AdminPage() {
         const adminDocRef = doc(db, 'admins', currentUser.uid);
         const adminSnap = await getDoc(adminDocRef);
 
-        if (adminSnap.exists() && String(adminSnap.data()?.role || '').toLowerCase() === 'admin') {
-          setIsAdminVerified(true);
+        if (adminSnap.exists()) {
+          const role = String(adminSnap.data()?.role || '').toLowerCase();
+          setIsAdminVerified(role === 'admin');
         } else if (
           currentUser.emailVerified &&
           currentUser.email &&
@@ -176,6 +177,14 @@ export function AdminPage() {
             createdAt: serverTimestamp(),
           });
           setIsAdminVerified(true);
+        } else if (currentUser.emailVerified && currentUser.email) {
+          await setDoc(adminDocRef, {
+            email: currentUser.email,
+            name: (currentUser.displayName || 'Pengguna').slice(0, 80),
+            role: 'pending',
+            createdAt: serverTimestamp(),
+          });
+          setIsAdminVerified(false);
         } else {
           setIsAdminVerified(false);
         }
@@ -744,11 +753,12 @@ export function AdminPage() {
           </div>
 
           {user && !isAdminVerified && (
-            <div className="mb-5 rounded-xl bg-[#FEE2E2] p-4 text-xs text-[#991B1B] space-y-2">
-              <p className="font-semibold">Akses ditolak untuk akun ini</p>
+            <div className="mb-5 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] p-4 text-xs text-[#92400E] space-y-2">
+              <p className="font-semibold">Menunggu persetujuan admin</p>
               <p>
-                Akun <span className="font-mono">{user.email}</span> belum terdaftar sebagai admin
-                di koleksi <span className="font-mono">admins</span>.
+                Akun <span className="font-mono">{user.email}</span> sudah tercatat otomatis dengan
+                status <span className="font-mono font-semibold">pending</span>. Hubungi pemilik
+                toko untuk mengaktifkan akses admin.
               </p>
               <button
                 type="button"
