@@ -1,0 +1,6 @@
+{
+  "name": "IrmaStore",
+  "description": "Toko digital Robux via Username terpercaya dengan checkout WhatsApp otomatis dan dashboard admin real-time berbasis Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,340 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Security Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && request.auth.token.email in ['faizinu61@gmail.com', 'rtxalham@gmail.com'];
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidAdmin(data, adminId) {
+      return data.keys().hasAll(['email', 'name', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'name', 'role', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp &&
+        isValidId(adminId);
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['name', 'robux', 'price', 'description', 'isActive', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'robux', 'price', 'description', 'isActive', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.robux is number && data.robux >= 1 && data.robux <= 1000000 &&
+        data.price is number && data.price >= 1000 && data.price <= 100000000 &&
+        data.description is string && data.description.size() <= 200 &&
+        data.isActive is bool &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrderStatus(status) {
+      return status in ['Pending', 'Processing', 'Completed', 'Cancelled'];
+    }
+
+    function isValidOrder(data, docId) {
+      return data.keys().hasAll([
+          'orderId', 'productId', 'productName', 'robux', 'price',
+          'robloxUsername', 'maskedWhatsapp', 'status', 'adminNote',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'productId', 'productName', 'robux', 'price',
+          'promoCode', 'discountAmount',
+          'robloxUsername', 'maskedWhatsapp', 'status', 'adminNote',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.orderId is string && data.orderId == docId &&
+        data.orderId.size() >= 8 && data.orderId.size() <= 32 &&
+        data.orderId.matches('^[A-Z0-9\\-]+$') &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 64 &&
+        data.productId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 80 &&
+        data.robux is number && data.robux >= 1 && data.robux <= 1000000 &&
+        data.price is number && data.price >= 0 && data.price <= 100000000 &&
+        (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 24)) &&
+        (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 100000000)) &&
+        data.robloxUsername is string &&
+        data.robloxUsername.size() >= 3 && data.robloxUsername.size() <= 20 &&
+        data.robloxUsername.matches('^[a-zA-Z0-9_]+$') &&
+        data.maskedWhatsapp is string && data.maskedWhatsapp.size() >= 4 && data.maskedWhatsapp.size() <= 24 &&
+        isValidOrderStatus(data.status) &&
+        data.adminNote is string && data.adminNote.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPromo(data, promoId) {
+      return data.keys().hasAll(['code', 'discountType', 'discountValue', 'minOrder', 'maxDiscount', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'discountType', 'discountValue', 'minOrder', 'maxDiscount', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.code is string && data.code == promoId &&
+        data.code.size() >= 3 && data.code.size() <= 24 &&
+        data.code.matches('^[A-Z0-9_\\-]+$') &&
+        data.discountType in ['percent', 'fixed'] &&
+        data.discountValue is number && data.discountValue >= 1 && data.discountValue <= 10000000 &&
+        (data.discountType != 'percent' || data.discountValue <= 100) &&
+        data.minOrder is number && data.minOrder >= 0 && data.minOrder <= 100000000 &&
+        data.maxDiscount is number && data.maxDiscount >= 0 && data.maxDiscount <= 100000000 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrderPrivate(data, docId) {
+      return data.keys().hasAll(['orderId', 'whatsapp', 'createdAt']) &&
+        data.keys().hasOnly(['orderId', 'whatsapp', 'createdAt']) &&
+        data.orderId is string && data.orderId == docId &&
+        data.orderId.size() >= 8 && data.orderId.size() <= 32 &&
+        data.orderId.matches('^[A-Z0-9\\-]+$') &&
+        data.whatsapp is string && data.whatsapp.size() >= 8 && data.whatsapp.size() <= 20 &&
+        data.whatsapp.matches('^[0-9+]+$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['audience', 'orderId', 'title', 'message', 'type', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly(['audience', 'orderId', 'title', 'message', 'type', 'isRead', 'createdAt']) &&
+        data.audience in ['admin', 'order'] &&
+        data.orderId is string && data.orderId.size() <= 32 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 300 &&
+        data.type in ['new_order', 'processing', 'completed', 'cancelled', 'announcement'] &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['title', 'message', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'message', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 400 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll([
+          'storeName', 'whatsappNumber', 'whatsappGroupUrl',
+          'isOpen', 'storeAnnouncement', 'midmanFeeInfo',
+          'operatingHours', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'storeName', 'whatsappNumber', 'whatsappGroupUrl',
+          'isOpen', 'storeAnnouncement', 'midmanFeeInfo',
+          'operatingHours', 'pricePerRobux', 'updatedAt'
+        ]) &&
+        data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 60 &&
+        data.whatsappNumber is string && data.whatsappNumber.size() >= 8 && data.whatsappNumber.size() <= 20 &&
+        data.whatsappNumber.matches('^[0-9]+$') &&
+        data.whatsappGroupUrl is string && data.whatsappGroupUrl.size() <= 300 &&
+        data.isOpen is bool &&
+        data.storeAnnouncement is string && data.storeAnnouncement.size() <= 300 &&
+        data.midmanFeeInfo is string && data.midmanFeeInfo.size() <= 600 &&
+        data.operatingHours is string && data.operatingHours.size() <= 100 &&
+        (!('pricePerRobux' in data) || (data.pricePerRobux is number && data.pricePerRobux >= 10 && data.pricePerRobux <= 10000)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function getPricePerRobux() {
+      return exists(/databases/$(database)/documents/settings/store) &&
+        ('pricePerRobux' in get(/databases/$(database)/documents/settings/store).data)
+          ? get(/databases/$(database)/documents/settings/store).data.pricePerRobux
+          : 150;
+    }
+
+    // ---- Collection Rules ----
+
+    // 1. Admins (Verified admins only; self-bootstrap only for verified runtime owner email)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isSignedIn() && request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId) &&
+        isValidAdmin(incoming(), adminId) &&
+        incoming().createdAt == request.time &&
+        ((isBootstrappedAdmin() && request.auth.uid == adminId && incoming().email == request.auth.token.email) || isAdmin());
+      allow update: if isValidId(adminId) && isAdmin() &&
+        isValidAdmin(incoming(), adminId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email']);
+      allow delete: if isValidId(adminId) && isBootstrappedAdmin() && adminId != request.auth.uid;
+    }
+
+    // 2. Products (Public catalog read, admin-only write)
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isValidId(productId) && isAdmin() &&
+        isValidProduct(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(productId) && isAdmin() &&
+        isValidProduct(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'robux', 'price', 'description', 'isActive', 'sortOrder', 'updatedAt']);
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // 3. Orders (Direct get by Order ID only; no public listing; price verified from Firestore product doc)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId) &&
+        isValidOrder(incoming(), orderId) &&
+        incoming().status == 'Pending' &&
+        incoming().adminNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          !('promoCode' in incoming()) || incoming().promoCode == '' ||
+          (
+            exists(/databases/$(database)/documents/promos/$(incoming().promoCode)) &&
+            get(/databases/$(database)/documents/promos/$(incoming().promoCode)).data.isActive == true
+          )
+        ) &&
+        (
+          (
+            incoming().productId == 'custom-robux' &&
+            incoming().robux >= 10 &&
+            incoming().robux <= 100000 &&
+            (incoming().price + (('discountAmount' in incoming()) ? incoming().discountAmount : 0)) == incoming().robux * getPricePerRobux()
+          ) ||
+          (
+            exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+            get(/databases/$(database)/documents/products/$(incoming().productId)).data.isActive == true &&
+            (incoming().price + (('discountAmount' in incoming()) ? incoming().discountAmount : 0)) == get(/databases/$(database)/documents/products/$(incoming().productId)).data.price &&
+            get(/databases/$(database)/documents/products/$(incoming().productId)).data.robux == incoming().robux
+          )
+        ) &&
+        existsAfter(/databases/$(database)/documents/orderPrivate/$(orderId));
+      allow update: if isValidId(orderId) && isAdmin() &&
+        isValidOrder(incoming(), orderId) &&
+        incoming().orderId == existing().orderId &&
+        incoming().productId == existing().productId &&
+        incoming().productName == existing().productName &&
+        incoming().robux == existing().robux &&
+        incoming().price == existing().price &&
+        incoming().robloxUsername == existing().robloxUsername &&
+        incoming().maskedWhatsapp == existing().maskedWhatsapp &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // 4. Split PII: Full Customer WhatsApp Number (admin read only; atomic creation with order)
+    match /orderPrivate/{orderId} {
+      allow get: if isValidId(orderId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId) &&
+        isValidOrderPrivate(incoming(), orderId) &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/orders/$(orderId));
+      allow update: if false;
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // 5. Notifications (Admin alerts & order-specific status notifications)
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isAdmin() || existing().audience == 'order');
+      allow list: if isAdmin() || resource.data.audience == 'order';
+      allow create: if isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().createdAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().audience == 'admin' &&
+            incoming().type == 'new_order' &&
+            incoming().isRead == false &&
+            incoming().orderId.size() >= 8 &&
+            existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId))
+          )
+        );
+      allow update: if isValidId(notificationId) && isAdmin() &&
+        isValidNotification(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // 6. Announcements (Public read, admin write)
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId);
+      allow list: if true;
+      allow create: if isValidId(announcementId) && isAdmin() &&
+        isValidAnnouncement(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(announcementId) && isAdmin() &&
+        isValidAnnouncement(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(announcementId) && isAdmin();
+    }
+
+    // 7. Store Settings (Public read on singleton, admin write)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'store';
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId) && settingId == 'store' && isAdmin() &&
+        isValidStoreSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 8. Promo Codes (Direct get by exact code only; no public scraping/list)
+    match /promos/{promoId} {
+      allow get: if isValidId(promoId);
+      allow list: if isAdmin();
+      allow create: if isValidId(promoId) && isAdmin() &&
+        isValidPromo(incoming(), promoId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(promoId) && isAdmin() &&
+        isValidPromo(incoming(), promoId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['discountType', 'discountValue', 'minOrder', 'maxDiscount', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(promoId) && isAdmin();
+    }
+  }
+}

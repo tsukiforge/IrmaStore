@@ -1,0 +1,711 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, ExternalLink, MessageCircle, ShieldCheck, X } from 'lucide-react';
+import {
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+} from 'firebase/firestore';
+import {
+  db,
+  requestNotificationPermission,
+  showBrowserNotification,
+  supportsBrowserNotifications,
+} from '../lib/firebase';
+import {
+  AnnouncementRecord,
+  DEFAULT_PRICE_PER_ROBUX,
+  DEFAULT_STORE_SETTINGS,
+  Product,
+  ROBUX_TIERS,
+  StoreSettings,
+} from '../types/store';
+import { formatIDR, formatWhatsappForUrl } from '../utils/format';
+import { Navbar } from '../components/Navbar';
+import { OrderDrawer } from '../components/OrderDrawer';
+import { OrderTrackerModal } from '../components/OrderTrackerModal';
+import { PWAInstallButton } from '../components/PWAInstallButton';
+
+const HERO_IMAGE = '/src/assets/images/hero_irmastore_1797229170814.jpg';
+const COMMUNITY_IMAGE = '/src/assets/images/community_banner_1797229170825.jpg';
+const PACK_IMAGE = '/src/assets/images/robux_showcase_lavender_1797231015733.jpg';
+
+const SEEN_STORAGE_KEY = 'irmastore_seen_announcements';
+
+type PriceFilter = 'all' | 'small' | 'mid' | 'large' | 'xlarge';
+
+function readSeenIds(): string[] {
+  try {
+    const raw = localStorage.getItem(SEEN_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function StorefrontPage() {
+  const [products, setProducts] = useState<Product[]>([]);
+  const [productsLoading, setProductsLoading] = useState(true);
+  const [priceFilter, setPriceFilter] = useState<PriceFilter>('all');
+  const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
+  const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
+  const [seenIds, setSeenIds] = useState<string[]>(() => readSeenIds());
+  const [notifPerm, setNotifPerm] = useState<string>(
+    supportsBrowserNotifications() ? Notification.permission : 'unsupported'
+  );
+
+  // Custom Robux calculator state
+  const [customRobuxInput, setCustomRobuxInput] = useState('100');
+
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [trackerOpen, setTrackerOpen] = useState(false);
+  const [lastOrderId, setLastOrderId] = useState('');
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [communityImgFailed, setCommunityImgFailed] = useState(false);
+  const [packImgFailed, setPackImgFailed] = useState(false);
+
+  const annInitialLoadedRef = useRef(false);
+
+  const ratePerRobux = settings.pricePerRobux || DEFAULT_PRICE_PER_ROBUX;
+  const customRobuxAmount = Math.max(10, Math.min(100000, Math.floor(Number(customRobuxInput) || 0)));
+  const customPrice = customRobuxAmount * ratePerRobux;
+
+  useEffect(() => {
+    const savedOrder = localStorage.getItem('irmastore_last_order');
+    if (savedOrder) {
+      setLastOrderId(savedOrder);
+    }
+
+    const unsubSettings = onSnapshot(
+      doc(db, 'settings', 'store'),
+      (snap) => {
+        if (snap.exists()) {
+          setSettings({ ...DEFAULT_STORE_SETTINGS, ...(snap.data() as Partial<StoreSettings>) });
+        }
+      },
+      () => {}
+    );
+
+    const productsQuery = query(
+      collection(db, 'products'),
+      orderBy('sortOrder', 'asc'),
+      limit(60)
+    );
+    const unsubProducts = onSnapshot(
+      productsQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }) as Product)
+          .filter((p) => p.isActive);
+        setProducts(list);
+        setProductsLoading(false);
+      },
+      () => {
+        setProductsLoading(false);
+      }
+    );
+
+    const announcementsQuery = query(
+      collection(db, 'announcements'),
+      where('isActive', '==', true),
+      limit(20)
+    );
+    const unsubAnnouncements = onSnapshot(
+      announcementsQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }) as AnnouncementRecord)
+          .sort((a, b) => {
+            const ta =
+              typeof a.createdAt === 'object' && a.createdAt && 'toMillis' in a.createdAt
+                ? (a.createdAt as { toMillis: () => number }).toMillis()
+                : 0;
+            const tb =
+              typeof b.createdAt === 'object' && b.createdAt && 'toMillis' in b.createdAt
+                ? (b.createdAt as { toMillis: () => number }).toMillis()
+                : 0;
+            return tb - ta;
+          });
+
+        // Push live browser/PWA notification when admin publishes a new announcement
+        if (annInitialLoadedRef.current) {
+          const added = snap.docChanges().filter((c) => c.type === 'added');
+          if (added.length > 0) {
+            const latest = added[0].doc.data() as AnnouncementRecord;
+            void showBrowserNotification(latest.title, latest.message, {
+              url: '/',
+              playSound: true,
+            });
+          }
+        }
+        annInitialLoadedRef.current = true;
+        setAnnouncements(list);
+      },
+      () => {
+        setAnnouncements([]);
+      }
+    );
+
+    return () => {
+      unsubSettings();
+      unsubProducts();
+      unsubAnnouncements();
+    };
+  }, []);
+
+  const unreadCount = useMemo(
+    () => announcements.filter((a) => !seenIds.includes(a.id)).length,
+    [announcements, seenIds]
+  );
+
+  const handleMarkAllRead = () => {
+    const allIds = announcements.map((a) => a.id);
+    setSeenIds(allIds);
+    try {
+      localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(allIds));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const handleEnableNotifications = async () => {
+    const res = await requestNotificationPermission();
+    setNotifPerm(res);
+    if (res === 'granted') {
+      await showBrowserNotification(
+        'Notifikasi IrmaStore Aktif',
+        'Kamu akan menerima pemberitahuan terbaru langsung dari admin IrmaStore.',
+        { url: '/', playSound: true }
+      );
+    }
+  };
+
+  // Merge live Firestore products with complete 10R-2000R catalog computed from live ratePerRobux
+  const catalogProducts = useMemo(() => {
+    const byRobux = new Map<number, Product>();
+    const extras: Product[] = [];
+
+    products.forEach((p) => {
+      if (ROBUX_TIERS.includes(p.robux)) {
+        byRobux.set(p.robux, p);
+      } else if (p.isActive) {
+        extras.push(p);
+      }
+    });
+
+    const merged: Product[] = [];
+    ROBUX_TIERS.forEach((robux, idx) => {
+      const override = byRobux.get(robux);
+      if (override) {
+        if (override.isActive) merged.push(override);
+      } else {
+        merged.push({
+          id: 'custom-robux',
+          name: `${robux} Robux`,
+          robux,
+          price: robux * ratePerRobux,
+          description: `Harga otomatis ${formatIDR(ratePerRobux)}/Robux via Username.`,
+          isActive: true,
+          sortOrder: idx + 1,
+        });
+      }
+    });
+
+    return [...merged, ...extras].sort((a, b) => a.robux - b.robux);
+  }, [products, ratePerRobux]);
+
+  const filteredProducts = useMemo(() => {
+    return catalogProducts.filter((p) => {
+      if (priceFilter === 'small') return p.robux <= 100;
+      if (priceFilter === 'mid') return p.robux >= 150 && p.robux <= 500;
+      if (priceFilter === 'large') return p.robux >= 550 && p.robux <= 1000;
+      if (priceFilter === 'xlarge') return p.robux >= 1100;
+      return true;
+    });
+  }, [catalogProducts, priceFilter]);
+
+  const handleOrderCreated = (orderId: string) => {
+    setLastOrderId(orderId);
+    localStorage.setItem('irmastore_last_order', orderId);
+  };
+
+  const handleOrderCustomRobux = () => {
+    if (customRobuxAmount < 10) return;
+    setSelectedProduct({
+      id: 'custom-robux',
+      name: `${customRobuxAmount.toLocaleString('id-ID')} Robux (Custom)`,
+      robux: customRobuxAmount,
+      price: customPrice,
+      description: `Nominal custom via Username dengan tarif ${formatIDR(ratePerRobux)}/Robux.`,
+      isActive: true,
+      sortOrder: 0,
+    });
+  };
+
+  const midmanLines = settings.midmanFeeInfo
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const bannerText = !settings.isOpen
+    ? 'Toko sedang tutup sementara. Pesanan baru akan dibuka kembali pada jam operasional.'
+    : settings.storeAnnouncement.trim();
+
+  return (
+    <div className="min-h-screen bg-[#FAF9FC] text-[#221B30] flex flex-col">
+      {/* Slim optional announcement bar */}
+      {bannerText && !bannerDismissed && (
+        <div className="bg-[#EDE7F8] border-b border-[#E0D4F2] px-5 py-2 text-xs text-[#403652]">
+          <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-4">
+            <p className="truncate">{bannerText}</p>
+            <button
+              type="button"
+              onClick={() => setBannerDismissed(true)}
+              aria-label="Tutup pengumuman"
+              className="text-[#625874] hover:text-[#221B30] shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <Navbar
+        onOpenTracker={() => setTrackerOpen(true)}
+        announcements={announcements}
+        unreadCount={unreadCount}
+        notifPermission={notifPerm}
+        onEnableNotifications={handleEnableNotifications}
+        onMarkAllRead={handleMarkAllRead}
+      />
+
+      <main className="flex-1">
+        {/* Hero Section */}
+        <section
+          id="home"
+          className="max-w-[1200px] mx-auto px-5 sm:px-8 pt-12 pb-14 sm:pt-20 sm:pb-20"
+        >
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
+            <div className="lg:col-span-6 flex flex-col justify-center">
+              <p className="text-sm font-medium text-[#7C5CBF] mb-4">
+                Top-up Robux via Username · {settings.isOpen ? 'Toko Buka' : 'Toko Tutup'}
+              </p>
+              <h1
+                className="font-display font-bold text-[#221B30] tracking-tight leading-[1.12] text-balance"
+                style={{ fontSize: 'clamp(2.25rem, 4.2vw, 3.5rem)' }}
+              >
+                Beli Robux praktis dengan harga real-time.
+              </h1>
+              <p className="mt-5 text-base sm:text-lg text-[#625874] leading-relaxed max-w-xl">
+                Cek profil Roblox langsung dari server resmi, lalu bebas pilih: pesan lewat website
+                agar tercatat otomatis atau langsung chat admin di WhatsApp.
+              </p>
+
+              <div className="mt-8 flex flex-wrap items-center gap-4">
+                <a
+                  href="#harga"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] transition-colors whitespace-nowrap shrink-0"
+                >
+                  Pilih Paket Robux
+                  <ArrowRight className="w-4 h-4" />
+                </a>
+                <a
+                  href="#custom"
+                  className="inline-flex items-center justify-center px-4 py-3 text-sm font-medium text-[#403652] hover:text-[#7C5CBF] transition-colors whitespace-nowrap shrink-0"
+                >
+                  Hitung Custom Robux
+                </a>
+              </div>
+            </div>
+
+            <div className="lg:col-span-6">
+              <div className="h-full min-h-[280px] sm:min-h-[360px] rounded-2xl overflow-hidden bg-[#F3EFFA] border border-[#E8DFF5]">
+                {!heroImgFailed ? (
+                  <img
+                    src={HERO_IMAGE}
+                    alt="Koleksi token Robux IrmaStore dalam nuansa lavender lembut"
+                    referrerPolicy="no-referrer"
+                    onError={() => setHeroImgFailed(true)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-10 text-center bg-gradient-to-br from-[#F3EFFA] to-[#E8DFF5]">
+                    <p className="font-display text-2xl font-bold text-[#543991]">IrmaStore</p>
+                    <p className="text-sm text-[#625874] mt-2">Robux via Username</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Custom Robux Calculator */}
+        <section id="custom" className="max-w-[1200px] mx-auto px-5 sm:px-8 pb-14">
+          <div className="bg-white border border-[#E8DFF5] rounded-2xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-6 space-y-3">
+              <p className="text-sm font-medium text-[#7C5CBF]">Kalkulator Custom Robux</p>
+              <h2 className="font-display text-2xl font-bold text-[#221B30] tracking-tight">
+                Mau beli jumlah bebas? Hitung otomatis di sini.
+              </h2>
+              <p className="text-sm text-[#625874] leading-relaxed">
+                Tarif saat ini{' '}
+                <span className="font-mono font-semibold text-[#221B30] tabular-nums">
+                  {formatIDR(ratePerRobux)}
+                </span>{' '}
+                per 1 Robux (contoh: 10R = Rp1.500, 100R = Rp15.000, 1000R = Rp150.000).
+              </p>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                {[10, 50, 100, 250, 500, 1000, 2000].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setCustomRobuxInput(String(amt))}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer tabular-nums ${
+                      Number(customRobuxInput) === amt
+                        ? 'bg-[#7C5CBF] text-white'
+                        : 'bg-[#F3EFFA] text-[#403652] hover:bg-[#E8DFF5]'
+                    }`}
+                  >
+                    {amt}R
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 bg-[#FAF9FC] border border-[#E8DFF5] rounded-xl p-5 sm:p-6 space-y-4">
+              <div>
+                <label
+                  htmlFor="custom-robux-input"
+                  className="block text-xs font-medium text-[#403652] mb-1.5"
+                >
+                  Jumlah Robux (minimal 10R)
+                </label>
+                <input
+                  id="custom-robux-input"
+                  type="number"
+                  min={10}
+                  max={100000}
+                  step={10}
+                  value={customRobuxInput}
+                  onChange={(e) => setCustomRobuxInput(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-xl border border-[#E8DFF5] bg-white text-base font-mono font-semibold text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF] tabular-nums"
+                />
+              </div>
+
+              <div className="flex items-baseline justify-between pt-2 border-t border-[#E8DFF5]">
+                <span className="text-sm text-[#625874]">Estimasi Total</span>
+                <span className="font-mono text-2xl font-bold text-[#7C5CBF] tabular-nums">
+                  {formatIDR(customPrice)}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={Number(customRobuxInput) < 10}
+                onClick={handleOrderCustomRobux}
+                className="w-full py-3 px-5 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                Pesan Custom {customRobuxAmount.toLocaleString('id-ID')} Robux
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Robux Price List (100% live from Firestore) */}
+        <section id="harga" className="max-w-[1200px] mx-auto px-5 sm:px-8 py-10 sm:py-16">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+            <div>
+              <p className="text-sm font-medium text-[#7C5CBF] mb-2">Daftar Harga</p>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#221B30] tracking-tight">
+                Pricelist Robux via Username
+              </h2>
+            </div>
+
+            {catalogProducts.length > 0 && (
+              <div className="flex items-center gap-1 p-1 bg-[#F3EFFA] rounded-lg overflow-x-auto">
+                {(
+                  [
+                    { id: 'all', label: 'Semua' },
+                    { id: 'small', label: '10–100R' },
+                    { id: 'mid', label: '150–500R' },
+                    { id: 'large', label: '550–1000R' },
+                    { id: 'xlarge', label: '1100–2000R' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setPriceFilter(tab.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      priceFilter === tab.id
+                        ? 'bg-white text-[#221B30] shadow-xs'
+                        : 'text-[#625874] hover:text-[#221B30]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {productsLoading && catalogProducts.length === 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+              {[1, 2, 3, 4].map((i) => (
+                <div
+                  key={i}
+                  className="h-44 rounded-2xl bg-white border border-[#E8DFF5] animate-pulse p-5"
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+              {filteredProducts.map((product, idx) => (
+                <article
+                  key={`${product.id}-${product.robux}-${idx}`}
+                  className="group bg-white rounded-2xl border border-[#E8DFF5] overflow-hidden flex flex-col transition-transform duration-200 hover:-translate-y-0.5"
+                >
+                  <div className="aspect-[16/9] bg-[#F3EFFA] overflow-hidden">
+                    {!packImgFailed ? (
+                      <img
+                        src={PACK_IMAGE}
+                        alt={product.name}
+                        referrerPolicy="no-referrer"
+                        onError={() => setPackImgFailed(true)}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#F3EFFA] to-[#E8DFF5]">
+                        <span className="font-display text-base font-bold text-[#543991] tabular-nums">
+                          {product.robux}R
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-4 flex flex-col flex-1">
+                    <h3 className="font-display text-base sm:text-lg font-bold text-[#221B30] tabular-nums">
+                      {product.robux}R
+                    </h3>
+                    <p className="font-mono text-sm font-semibold text-[#7C5CBF] mt-0.5 tabular-nums">
+                      {formatIDR(product.price)}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProduct(product)}
+                      className="mt-4 w-full py-2 px-3 rounded-lg bg-[#F3EFFA] text-[#543991] text-xs font-semibold hover:bg-[#7C5CBF] hover:text-white transition-colors cursor-pointer"
+                    >
+                      Pesan
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* How To Order */}
+        <section id="cara-order" className="bg-white border-y border-[#E8DFF5]">
+          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-16 sm:py-20">
+            <div className="max-w-xl mb-12">
+              <p className="text-sm font-medium text-[#7C5CBF] mb-2">Cara Pemesanan</p>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#221B30] tracking-tight">
+                Empat langkah sederhana sampai Robux diterima.
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+              {[
+                {
+                  num: '01',
+                  title: 'Pilih Paket / Custom',
+                  desc: 'Pilih dari pricelist 10R–2000R atau masukkan jumlah custom sesuai kebutuhan.',
+                },
+                {
+                  num: '02',
+                  title: 'Cek Profil Roblox',
+                  desc: 'Foto avatar dan Display Name muncul langsung dari server resmi Roblox.',
+                },
+                {
+                  num: '03',
+                  title: 'Kirim via WhatsApp',
+                  desc: 'Bebas order lewat form sistem atau langsung chat admin di WhatsApp.',
+                },
+                {
+                  num: '04',
+                  title: 'Pantau Status',
+                  desc: 'Cek perkembangan pesanan secara real-time lewat tombol Cek Pesanan.',
+                },
+              ].map((step) => (
+                <div key={step.num} className="pt-5 border-t border-[#E8DFF5]">
+                  <p className="font-mono text-sm font-medium text-[#7C5CBF] mb-3">{step.num}</p>
+                  <h3 className="font-display text-lg font-semibold text-[#221B30] mb-2">
+                    {step.title}
+                  </h3>
+                  <p className="text-sm text-[#625874] leading-relaxed">{step.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Midman Fee */}
+        <section id="midman" className="max-w-[1200px] mx-auto px-5 sm:px-8 py-16 sm:py-20">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+            <div className="lg:col-span-5">
+              <div className="inline-flex items-center gap-2 text-sm font-medium text-[#7C5CBF] mb-2">
+                <ShieldCheck className="w-4 h-4" />
+                Midman Fee
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#221B30] tracking-tight">
+                Transaksi antar pemain lebih tenang dengan perantara.
+              </h2>
+              <p className="mt-4 text-sm text-[#625874] leading-relaxed">
+                Biaya layanan Midman dikelola transparan oleh admin IrmaStore dan dapat disesuaikan
+                sewaktu-waktu melalui panel toko.
+              </p>
+            </div>
+
+            <div className="lg:col-span-7">
+              <div className="bg-white rounded-2xl border border-[#E8DFF5] divide-y divide-[#E8DFF5]">
+                {midmanLines.map((line, idx) => (
+                  <div
+                    key={idx}
+                    className="px-6 py-4 text-sm text-[#221B30] flex items-center justify-between gap-4 tabular-nums"
+                  >
+                    <span>{line}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Community */}
+        <section id="komunitas" className="max-w-[1200px] mx-auto px-5 sm:px-8 pb-16 sm:pb-24">
+          <div className="bg-white rounded-2xl border border-[#E8DFF5] overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+            <div className="lg:col-span-7 min-h-[240px]">
+              {!communityImgFailed ? (
+                <img
+                  src={COMMUNITY_IMAGE}
+                  alt="Komunitas IrmaStore dalam suasana meja gaming lavender"
+                  referrerPolicy="no-referrer"
+                  onError={() => setCommunityImgFailed(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full min-h-[240px] bg-gradient-to-br from-[#F3EFFA] to-[#E8DFF5] flex items-center justify-center">
+                  <span className="font-display text-xl font-bold text-[#543991]">
+                    Komunitas WhatsApp
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="lg:col-span-5 p-8 sm:p-10 flex flex-col justify-center">
+              <p className="text-sm font-medium text-[#7C5CBF] mb-2">Komunitas</p>
+              <h2 className="font-display text-2xl font-bold text-[#221B30] tracking-tight">
+                Gabung grup WhatsApp IrmaStore
+              </h2>
+              <p className="mt-3 text-sm text-[#625874] leading-relaxed">
+                Dapatkan info restock terbaru, update harga, promo musiman, dan pengumuman langsung
+                dari admin.
+              </p>
+              <div className="mt-6">
+                <a
+                  href={settings.whatsappGroupUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#7C5CBF] text-white text-sm font-medium hover:bg-[#6A4BAE] transition-colors whitespace-nowrap"
+                >
+                  Masuk Grup WhatsApp
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Contact */}
+        <section id="kontak" className="bg-white border-t border-[#E8DFF5]">
+          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-14 sm:py-16">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-8">
+              <div>
+                <p className="text-sm font-medium text-[#7C5CBF] mb-1">Kontak Admin</p>
+                <h2 className="font-display text-2xl font-bold text-[#221B30]">
+                  Ada pertanyaan sebelum memesan?
+                </h2>
+                <p className="text-sm text-[#625874] mt-2">
+                  Jam operasional: {settings.operatingHours} · WhatsApp{' '}
+                  <span className="font-mono text-[#221B30]">+{settings.whatsappNumber}</span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <PWAInstallButton label="Install Aplikasi" variant="subtle" />
+                <a
+                  href={`https://wa.me/${formatWhatsappForUrl(settings.whatsappNumber)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  Chat Admin WhatsApp
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-[#E8DFF5] bg-[#FAF9FC]">
+        <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#625874]">
+          <p>
+            © {new Date().getFullYear()} {settings.storeName}. Robux via Username.
+          </p>
+          <div className="flex items-center gap-6">
+            <button
+              type="button"
+              onClick={() => setTrackerOpen(true)}
+              className="hover:text-[#221B30] transition-colors cursor-pointer"
+            >
+              Cek Pesanan
+            </button>
+            <a
+              href={settings.whatsappGroupUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#221B30] transition-colors"
+            >
+              Komunitas
+            </a>
+            <Link to="/admin" className="hover:text-[#221B30] transition-colors">
+              Admin
+            </Link>
+          </div>
+        </div>
+      </footer>
+
+      <OrderDrawer
+        product={selectedProduct}
+        storeIsOpen={settings.isOpen}
+        adminWhatsapp={settings.whatsappNumber}
+        onClose={() => setSelectedProduct(null)}
+        onOrderCreated={handleOrderCreated}
+      />
+
+      <OrderTrackerModal
+        open={trackerOpen}
+        initialOrderId={lastOrderId}
+        adminWhatsapp={settings.whatsappNumber}
+        onClose={() => setTrackerOpen(false)}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,319 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized store administrator record verified by UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Verified administrator email address."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Administrator display name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Fixed admin role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin record was created."
+        }
+      },
+      "required": ["email", "name", "role", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Robux package available in the store catalog.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Package display title, e.g. 100 Robux."
+        },
+        "robux": {
+          "type": "number",
+          "description": "Amount of Robux delivered."
+        },
+        "price": {
+          "type": "number",
+          "description": "Price in Indonesian Rupiah (IDR)."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Short package note."
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether the package is available for ordering."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display sorting index."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "robux", "price", "description", "isActive", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer Robux order via Username without exposing full phone PII.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Unique human-readable order code."
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Reference ID of the product document."
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "robux": {
+          "type": "number"
+        },
+        "price": {
+          "type": "number"
+        },
+        "robloxUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_]+$"
+        },
+        "maskedWhatsapp": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Processing", "Completed", "Cancelled"]
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderId",
+        "productId",
+        "productName",
+        "robux",
+        "price",
+        "robloxUsername",
+        "maskedWhatsapp",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderPrivate": {
+      "title": "OrderPrivate",
+      "description": "Isolated PII document storing full customer WhatsApp contact for admin use only.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "whatsapp": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "pattern": "^[0-9+]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["orderId", "whatsapp", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification for admin alerts or order status changes.",
+      "type": "object",
+      "properties": {
+        "audience": {
+          "type": "string",
+          "enum": ["admin", "order"]
+        },
+        "orderId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300
+        },
+        "type": {
+          "type": "string",
+          "enum": ["new_order", "processing", "completed", "cancelled", "announcement"]
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["audience", "orderId", "title", "message", "type", "isRead", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Public store announcement published by admin.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "message", "isActive", "createdAt", "updatedAt"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Global store configuration singleton document.",
+      "type": "object",
+      "properties": {
+        "storeName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "pattern": "^[0-9]+$"
+        },
+        "whatsappGroupUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "isOpen": {
+          "type": "boolean"
+        },
+        "storeAnnouncement": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "midmanFeeInfo": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "operatingHours": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "storeName",
+        "whatsappNumber",
+        "whatsappGroupUrl",
+        "isOpen",
+        "storeAnnouncement",
+        "midmanFeeInfo",
+        "operatingHours",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Store admin records used for strict role verification."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Robux packages catalog read live by customers."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Orders keyed by unique Order ID with masked contact info."
+    },
+    "/orderPrivate/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderPrivate" },
+      "description": "Split PII collection holding full customer WhatsApp number (admin-only read)."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Real-time notifications for admin and order tracking."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Public store announcements."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Store settings singleton (/settings/store)."
+    }
+  }
+}
