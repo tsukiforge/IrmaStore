@@ -4,6 +4,8 @@ import {
   Bell,
   CheckCircle2,
   ExternalLink,
+  Eye,
+  EyeOff,
   LayoutDashboard,
   LogOut,
   Megaphone,
@@ -19,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -84,7 +87,9 @@ export function AdminPage() {
   // Login form state
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
   // Dashboard state
@@ -165,7 +170,7 @@ export function AdminPage() {
         const adminDocRef = doc(db, 'admins', currentUser.uid);
         const adminSnap = await getDoc(adminDocRef);
 
-        if (adminSnap.exists() && adminSnap.data()?.role === 'admin') {
+        if (adminSnap.exists() && String(adminSnap.data()?.role || '').toLowerCase() === 'admin') {
           setIsAdminVerified(true);
         } else if (
           currentUser.emailVerified &&
@@ -385,22 +390,51 @@ export function AdminPage() {
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    setAuthNotice(null);
     setAuthLoading(true);
     try {
       await signInWithEmailAndPassword(auth, emailInput.trim(), passwordInput);
     } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: string }).code)
+          : '';
       const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('operation-not-allowed')) {
+      if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
         setAuthError(
-          'Provider Email/Password belum diaktifkan di Firebase Console. Gunakan Login Google atau aktifkan di Authentication → Sign-in method.'
+          'Provider Email/Password belum diaktifkan di Firebase Console (Authentication → Sign-in method).'
         );
-      } else if (msg.includes('invalid-credential') || msg.includes('wrong-password')) {
-        setAuthError('Email atau password admin tidak sesuai.');
+      } else if (code === 'auth/user-not-found' || code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+        setAuthError(
+          'Email atau password tidak cocok dengan akun di Firebase Authentication → Users. Pastikan email sudah ditambahkan di sana dan password-nya benar (minimal 6 karakter).'
+        );
+      } else if (code === 'auth/invalid-email') {
+        setAuthError('Format email tidak valid. Pastikan tidak ada spasi atau salah ketik.');
+      } else if (code === 'auth/invalid-api-key') {
+        setAuthError('Konfigurasi VITE_FIREBASE_API_KEY belum terpasang atau tidak valid.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError('Domain ini belum terdaftar di Firebase Console → Authentication → Settings → Authorized domains.');
       } else {
-        setAuthError('Gagal masuk. Periksa kembali email dan password.');
+        setAuthError(`Gagal masuk (${code || 'error'}). Periksa kembali email, password, dan koneksi internet.`);
       }
     } finally {
       setAuthLoading(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    const email = emailInput.trim();
+    if (!email) {
+      setAuthError('Masukkan email admin terlebih dahulu untuk mengirim link reset password.');
+      return;
+    }
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      await sendPasswordResetEmail(auth, email);
+      setAuthNotice(`Link reset password dikirim ke ${email}. Cek kotak masuk atau folder spam.`);
+    } catch {
+      setAuthError('Gagal mengirim reset password. Pastikan email tersebut terdaftar di Authentication → Users.');
     }
   };
 
@@ -810,16 +844,40 @@ export function AdminPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#403652] mb-1">Password</label>
-              <input
-                type="password"
-                required
-                value={passwordInput}
-                onChange={(e) => setPasswordInput(e.target.value)}
-                placeholder="••••••••"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
-              />
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-[#403652]">Password</label>
+                <button
+                  type="button"
+                  onClick={handleResetPassword}
+                  className="text-[11px] font-medium text-[#7C5CBF] hover:underline cursor-pointer"
+                >
+                  Lupa password?
+                </button>
+              </div>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 pr-10 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Sembunyikan password' : 'Lihat password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#877D99] hover:text-[#221B30] cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
+            {authNotice && (
+              <div className="rounded-xl bg-[#DCFCE7] p-3 text-xs text-[#166534]">
+                {authNotice}
+              </div>
+            )}
             <button
               type="submit"
               disabled={authLoading}
