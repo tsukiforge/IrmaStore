@@ -730,7 +730,7 @@ export function AdminPage() {
       const rateNum = Math.max(10, Math.min(10000, Math.round(Number(settingsForm.pricePerRobux) || 150)));
       await setDoc(doc(db, 'settings', 'store'), {
         storeName: settingsForm.storeName.trim() || 'IrmaStore',
-        whatsappNumber: settingsForm.whatsappNumber.replace(/\D/g, '') || '6289601774230',
+        whatsappNumber: settingsForm.whatsappNumber.replace(/\D/g, '') || '62895406016635',
         whatsappGroupUrl: settingsForm.whatsappGroupUrl.trim(),
         isOpen: settingsForm.isOpen,
         storeAnnouncement: settingsForm.storeAnnouncement.trim().slice(0, 300),
@@ -1712,7 +1712,7 @@ export function AdminPage() {
                     onChange={(e) =>
                       setSettingsForm((prev) => ({ ...prev, whatsappNumber: e.target.value }))
                     }
-                    placeholder="6289601774230"
+                    placeholder="62895406016635"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
                   />
                 </div>

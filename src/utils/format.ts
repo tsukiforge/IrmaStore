@@ -93,7 +93,7 @@ export function buildOrderWhatsAppUrl(params: {
   promoCode?: string;
   discountAmount?: number;
 }): string {
-  const cleanPhone = formatWhatsappForUrl(params.adminPhone || '6289601774230');
+  const cleanPhone = formatWhatsappForUrl(params.adminPhone || '62895406016635');
   const message = buildOrderWhatsAppMessage(params);
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
 }

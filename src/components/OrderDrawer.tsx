@@ -105,6 +105,10 @@ export function OrderDrawer({
     setAvatarFailed(false);
     try {
       const res = await fetch(`/api/roblox/lookup?username=${encodeURIComponent(clean)}`);
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('Non-JSON response');
+      }
       const data = (await res.json()) as RobloxProfile;
       setRobloxProfile(data);
     } catch {
@@ -184,7 +188,7 @@ export function OrderDrawer({
   };
 
   const directWaUrl = `https://wa.me/${formatWhatsappForUrl(
-    adminWhatsapp || '6289601774230'
+    adminWhatsapp || '62895406016635'
   )}?text=${encodeURIComponent(
     `Halo Admin IrmaStore! 💜 Saya ingin tanya / pesan paket ${product.name} (${formatIDR(
       finalPrice
