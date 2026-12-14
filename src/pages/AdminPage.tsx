@@ -83,6 +83,7 @@ export function AdminPage() {
   // Login state
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+  const [adminDocSaved, setAdminDocSaved] = useState(false);
 
   // Dashboard state
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
@@ -145,6 +146,60 @@ export function AdminPage() {
     setTimeout(() => setToast(null), 3200);
   };
 
+  const syncAdminProfile = async (currentUser: User) => {
+    setCheckingRole(true);
+    setAuthError(null);
+    try {
+      const adminDocRef = doc(db, 'admins', currentUser.uid);
+      const adminSnap = await getDoc(adminDocRef);
+      const resolvedEmail =
+        currentUser.email || currentUser.providerData?.find((p) => p.email)?.email || '';
+      const resolvedName = (currentUser.displayName || 'Pengguna Google').slice(0, 80);
+
+      if (adminSnap.exists()) {
+        setAdminDocSaved(true);
+        const role = String(adminSnap.data()?.role || '').toLowerCase();
+        setIsAdminVerified(role === 'admin');
+      } else if (
+        currentUser.emailVerified &&
+        currentUser.email &&
+        BOOTSTRAPPED_ADMIN_EMAILS.includes(currentUser.email.toLowerCase())
+      ) {
+        await setDoc(adminDocRef, {
+          email: currentUser.email,
+          name: (currentUser.displayName || 'Admin IrmaStore').slice(0, 80),
+          role: 'admin',
+          createdAt: serverTimestamp(),
+        });
+        setAdminDocSaved(true);
+        setIsAdminVerified(true);
+      } else {
+        await setDoc(adminDocRef, {
+          email: resolvedEmail || '(email disembunyikan)',
+          name: resolvedName,
+          role: 'pending',
+          createdAt: serverTimestamp(),
+        });
+        setAdminDocSaved(true);
+        setIsAdminVerified(false);
+      }
+    } catch (err) {
+      setAdminDocSaved(false);
+      setIsAdminVerified(false);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: string }).code)
+          : '';
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('Gagal menyimpan profil ke admins:', code, msg);
+      setAuthError(
+        `Gagal menyimpan akun ke Firestore (${code || 'error'}). Pastikan rules sudah ter-deploy dan koneksi aktif.`
+      );
+    } finally {
+      setCheckingRole(false);
+    }
+  };
+
   // Auth listener & server-verified admin role check
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (currentUser) => {
@@ -153,46 +208,12 @@ export function AdminPage() {
 
       if (!currentUser) {
         setIsAdminVerified(false);
+        setAdminDocSaved(false);
         setCheckingRole(false);
         return;
       }
 
-      setCheckingRole(true);
-      try {
-        const adminDocRef = doc(db, 'admins', currentUser.uid);
-        const adminSnap = await getDoc(adminDocRef);
-
-        if (adminSnap.exists()) {
-          const role = String(adminSnap.data()?.role || '').toLowerCase();
-          setIsAdminVerified(role === 'admin');
-        } else if (
-          currentUser.emailVerified &&
-          currentUser.email &&
-          BOOTSTRAPPED_ADMIN_EMAILS.includes(currentUser.email.toLowerCase())
-        ) {
-          await setDoc(adminDocRef, {
-            email: currentUser.email,
-            name: currentUser.displayName || 'Admin IrmaStore',
-            role: 'admin',
-            createdAt: serverTimestamp(),
-          });
-          setIsAdminVerified(true);
-        } else if (currentUser.emailVerified && currentUser.email) {
-          await setDoc(adminDocRef, {
-            email: currentUser.email,
-            name: (currentUser.displayName || 'Pengguna').slice(0, 80),
-            role: 'pending',
-            createdAt: serverTimestamp(),
-          });
-          setIsAdminVerified(false);
-        } else {
-          setIsAdminVerified(false);
-        }
-      } catch {
-        setIsAdminVerified(false);
-      } finally {
-        setCheckingRole(false);
-      }
+      await syncAdminProfile(currentUser);
     });
 
     return unsub;
@@ -754,19 +775,43 @@ export function AdminPage() {
 
           {user && !isAdminVerified && (
             <div className="mb-5 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] p-4 text-xs text-[#92400E] space-y-2">
-              <p className="font-semibold">Menunggu persetujuan admin</p>
-              <p>
-                Akun <span className="font-mono">{user.email}</span> sudah tercatat otomatis dengan
-                status <span className="font-mono font-semibold">pending</span>. Hubungi pemilik
-                toko untuk mengaktifkan akses admin.
+              <p className="font-semibold">
+                {adminDocSaved ? 'Menunggu persetujuan admin' : 'Akun belum tercatat'}
               </p>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="underline font-medium cursor-pointer"
-              >
-                Keluar dan ganti akun
-              </button>
+              <p>
+                {adminDocSaved ? (
+                  <>
+                    Akun <span className="font-mono">{user.email}</span> sudah tercatat dengan
+                    status <span className="font-mono font-semibold">pending</span>. Hubungi pemilik
+                    toko untuk mengubah <span className="font-mono">role</span> menjadi{' '}
+                    <span className="font-mono">admin</span>.
+                  </>
+                ) : (
+                  <>
+                    Akun <span className="font-mono">{user.email}</span> belum berhasil tersimpan ke
+                    koleksi <span className="font-mono">admins</span>.
+                  </>
+                )}
+              </p>
+              <p className="font-mono text-[11px] break-all text-[#78350F]">UID: {user.uid}</p>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                {!adminDocSaved && (
+                  <button
+                    type="button"
+                    onClick={() => void syncAdminProfile(user)}
+                    className="underline font-semibold cursor-pointer"
+                  >
+                    Coba simpan ulang
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="underline font-medium cursor-pointer"
+                >
+                  Keluar dan ganti akun
+                </button>
+              </div>
             </div>
           )}
 

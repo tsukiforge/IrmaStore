@@ -47,7 +47,7 @@ service cloud.firestore {
     function isValidAdmin(data, adminId) {
       return data.keys().hasAll(['email', 'name', 'role', 'createdAt']) &&
         data.keys().hasOnly(['email', 'name', 'role', 'createdAt']) &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.email is string && data.email.size() <= 160 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
         data.role in ['pending', 'admin'] &&
         data.createdAt is timestamp &&
@@ -199,12 +199,13 @@ service cloud.firestore {
             incoming().email == request.auth.token.email &&
             incoming().role == 'admin'
           ) ||
-          // Any verified Google user can ONLY self-register with role == 'pending' (never 'admin')
+          // Any signed-in Google user can ONLY self-register with role == 'pending' (never 'admin').
+          // Supports Google accounts where top-level token.email is omitted (Identifier '-').
           (
-            isVerifiedEmail() &&
+            isSignedIn() &&
             request.auth.uid == adminId &&
-            incoming().email == request.auth.token.email &&
-            incoming().role == 'pending'
+            incoming().role == 'pending' &&
+            (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email == request.auth.token.email)
           ) ||
           // Existing verified owner/admin
           isBootstrappedAdmin()
