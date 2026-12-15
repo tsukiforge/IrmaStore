@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ExternalLink, MessageCircle, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, ExternalLink, Instagram, MessageCircle, ShieldCheck, X } from 'lucide-react';
 import {
   collection,
   doc,
@@ -183,8 +183,8 @@ export function StorefrontPage() {
     setNotifPerm(res);
     if (res === 'granted') {
       await showBrowserNotification(
-        'Notifikasi IrmaStore Aktif',
-        'Kamu akan menerima pemberitahuan terbaru langsung dari admin IrmaStore.',
+        'Notifikasi ArmetStore Aktif',
+        'Kamu akan menerima pemberitahuan terbaru langsung dari admin ArmetStore.',
         { url: '/', playSound: true }
       );
     }
@@ -334,14 +334,14 @@ export function StorefrontPage() {
                 {!heroImgFailed ? (
                   <img
                     src={HERO_IMAGE}
-                    alt="Koleksi token Robux IrmaStore dalam nuansa lavender lembut"
+                    alt="Koleksi token Robux ArmetStore dalam nuansa lavender lembut"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgFailed(true)}
                     className="w-full h-full object-cover"
                   />
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center p-10 text-center bg-gradient-to-br from-[#F3EFFA] to-[#E8DFF5]">
-                    <p className="font-display text-2xl font-bold text-[#543991]">IrmaStore</p>
+                    <p className="font-display text-2xl font-bold text-[#543991]">ArmetStore</p>
                     <p className="text-sm text-[#625874] mt-2">Robux via Username</p>
                   </div>
                 )}
@@ -595,7 +595,7 @@ export function StorefrontPage() {
                 Transaksi antar pemain lebih tenang dengan perantara.
               </h2>
               <p className="mt-4 text-sm text-[#625874] leading-relaxed">
-                Biaya layanan Midman dikelola transparan oleh admin IrmaStore dan dapat disesuaikan
+                Biaya layanan Midman dikelola transparan oleh admin ArmetStore dan dapat disesuaikan
                 sewaktu-waktu melalui panel toko.
               </p>
             </div>
@@ -622,7 +622,7 @@ export function StorefrontPage() {
               {!communityImgFailed ? (
                 <img
                   src={COMMUNITY_IMAGE}
-                  alt="Komunitas IrmaStore dalam suasana meja gaming lavender"
+                  alt="Komunitas ArmetStore dalam suasana meja gaming lavender"
                   referrerPolicy="no-referrer"
                   onError={() => setCommunityImgFailed(true)}
                   className="w-full h-full object-cover"
@@ -636,15 +636,23 @@ export function StorefrontPage() {
               )}
             </div>
             <div className="lg:col-span-5 p-8 sm:p-10 flex flex-col justify-center">
-              <p className="text-sm font-medium text-[#7C5CBF] mb-2">Komunitas</p>
+              <p className="text-sm font-medium text-[#7C5CBF] mb-2">Komunitas & Promo</p>
               <h2 className="font-display text-2xl font-bold text-[#221B30] tracking-tight">
-                Gabung grup WhatsApp IrmaStore
+                Gabung grup WhatsApp & follow Instagram kami
               </h2>
               <p className="mt-3 text-sm text-[#625874] leading-relaxed">
-                Dapatkan info restock terbaru, update harga, promo musiman, dan pengumuman langsung
-                dari admin.
+                Dapatkan info restock, update harga, dan kode promo terbaru di{' '}
+                <a
+                  href="https://www.instagram.com/armettstore/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-[#7C5CBF] hover:underline"
+                >
+                  @armettstore
+                </a>{' '}
+                atau cek ikon lonceng notifikasi di website untuk info promo langsung dari admin.
               </p>
-              <div className="mt-6">
+              <div className="mt-6 flex flex-wrap items-center gap-3">
                 <a
                   href={settings.whatsappGroupUrl}
                   target="_blank"
@@ -653,6 +661,15 @@ export function StorefrontPage() {
                 >
                   Masuk Grup WhatsApp
                   <ExternalLink className="w-4 h-4" />
+                </a>
+                <a
+                  href="https://www.instagram.com/armettstore/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-[#403652] text-sm font-medium hover:bg-[#F3EFFA] hover:text-[#221B30] transition-colors whitespace-nowrap"
+                >
+                  <Instagram className="w-4 h-4 text-[#7C5CBF]" />
+                  Follow @armettstore
                 </a>
               </div>
             </div>
@@ -693,8 +710,11 @@ export function StorefrontPage() {
       <footer className="border-t border-[#E8DFF5] bg-[#FAF9FC]">
         <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#625874]">
           <p>
-            © {new Date().getFullYear()} {settings.storeName}. Robux via Username · Support
-            Indonesia (IDR) & Malaysia (MYR).
+            © {new Date().getFullYear()}{' '}
+            {!settings.storeName || settings.storeName === 'IrmaStore'
+              ? 'ArmetStore'
+              : settings.storeName}
+            . Robux via Username · Support Indonesia (IDR) & Malaysia (MYR).
           </p>
           <div className="flex items-center gap-6">
             <button
@@ -711,6 +731,14 @@ export function StorefrontPage() {
               className="hover:text-[#221B30] transition-colors"
             >
               Komunitas
+            </a>
+            <a
+              href="https://www.instagram.com/armettstore/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#221B30] transition-colors"
+            >
+              Instagram
             </a>
             <Link to="/admin" className="hover:text-[#221B30] transition-colors">
               Admin

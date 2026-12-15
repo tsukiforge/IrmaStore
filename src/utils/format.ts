@@ -83,7 +83,7 @@ export function buildOrderWhatsAppMessage(params: {
     ? `\nSubtotal   : ${formatIDR(subtotal)}\nPromo      : ${params.promoCode} (-${formatIDR(params.discountAmount || 0)})`
     : '';
 
-  return `*PESANAN BARU — IRMASTORE*
+  return `*PESANAN BARU — ARMETSTORE*
 ────────────────────
 Order ID   : \`${params.orderId}\`
 Produk     : Ready Robux via Username
@@ -95,7 +95,7 @@ Username   : @${cleanUsername}${pricingLines}
 Mohon informasi metode pembayaran dan instruksi selanjutnya.
 
 Terima kasih,
-*IrmaStore*`;
+*ArmetStore*`;
 }
 
 export function buildOrderWhatsAppUrl(params: {
@@ -123,7 +123,7 @@ export function buildAdminFollowUpUrl(params: {
   const cleanPhone = formatWhatsappForUrl(params.customerPhone);
   const cleanUsername = params.username.trim().replace(/^@/, '');
   const formattedRobux = Math.round(params.robux).toLocaleString('id-ID');
-  const msg = `Halo kak, berikut pembaruan pesanan Anda di *IrmaStore*:
+  const msg = `Halo kak, berikut pembaruan pesanan Anda di *ArmetStore*:
 ────────────────────
 Order ID   : \`${params.orderId}\`
 Username   : @${cleanUsername}
@@ -135,7 +135,7 @@ Status     : *${params.status}*
 Ada yang dapat kami bantu terkait pembayaran atau proses pengiriman?
 
 Salam hangat,
-*Admin IrmaStore*`;
+*Admin ArmetStore*`;
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
 }
 

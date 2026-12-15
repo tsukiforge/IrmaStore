@@ -739,7 +739,7 @@ export function AdminPage() {
     try {
       const previousRate = settings.pricePerRobux || 150;
       await setDoc(doc(db, 'settings', 'store'), {
-        storeName: settingsForm.storeName.trim() || 'IrmaStore',
+        storeName: settingsForm.storeName.trim() || 'ArmetStore',
         whatsappNumber: settingsForm.whatsappNumber.replace(/\D/g, '') || '62895406016635',
         whatsappGroupUrl: settingsForm.whatsappGroupUrl.trim(),
         isOpen: settingsForm.isOpen,
@@ -1725,6 +1725,24 @@ export function AdminPage() {
                 >
                   {settingsForm.isOpen ? 'Toko Buka' : 'Toko Tutup'}
                 </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#403652] mb-1">
+                  Nama Toko (tampil di footer & website luar)
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={60}
+                  value={settingsForm.storeName}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({ ...prev, storeName: e.target.value }))
+                  }
+                  placeholder="ArmetStore"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

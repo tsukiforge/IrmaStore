@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'IrmaStore — Robux via Username',
-          short_name: 'IrmaStore',
+          name: 'ArmetStore — Robux via Username',
+          short_name: 'ArmetStore',
           description:
             'Toko digital Robux via Username dengan cek profil Roblox real-time dan notifikasi pesanan.',
           theme_color: '#7C5CBF',

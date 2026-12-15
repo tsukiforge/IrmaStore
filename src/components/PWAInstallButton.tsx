@@ -57,7 +57,7 @@ export function PWAInstallButton({
           >
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-display text-base font-bold text-[#221B30]">
-                {isIOS ? 'Install IrmaStore di iPhone / iPad' : 'Download Aplikasi IrmaStore'}
+                {isIOS ? 'Install ArmetStore di iPhone / iPad' : 'Download Aplikasi ArmetStore'}
               </h3>
               <button
                 type="button"
@@ -80,14 +80,14 @@ export function PWAInstallButton({
                   <strong className="text-[#221B30]">Tambahkan ke Layar Utama</strong>.
                 </li>
                 <li>
-                  Ketuk <strong className="text-[#221B30]">Tambah</strong> agar IrmaStore muncul
+                  Ketuk <strong className="text-[#221B30]">Tambah</strong> agar ArmetStore muncul
                   seperti aplikasi.
                 </li>
               </ol>
             ) : (
               <div className="text-sm text-[#625874] space-y-3 leading-relaxed">
                 <p>
-                  Buka IrmaStore langsung di <strong className="text-[#221B30]">Chrome</strong> atau{' '}
+                  Buka ArmetStore langsung di <strong className="text-[#221B30]">Chrome</strong> atau{' '}
                   <strong className="text-[#221B30]">Edge</strong> (di luar jendela preview), lalu:
                 </p>
                 <ol className="space-y-1.5 list-decimal list-inside">
@@ -104,7 +104,7 @@ export function PWAInstallButton({
                   </li>
                 </ol>
                 <p className="text-xs text-[#877D99]">
-                  Setelah di-install, IrmaStore langsung muncul di layar utama dan bisa dibuka tanpa
+                  Setelah di-install, ArmetStore langsung muncul di layar utama dan bisa dibuka tanpa
                   address bar browser.
                 </p>
               </div>

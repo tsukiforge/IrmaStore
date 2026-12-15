@@ -89,7 +89,7 @@ export interface StoreSettings {
 export const DEFAULT_PRICE_PER_ROBUX = 150;
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
-  storeName: 'IrmaStore',
+  storeName: 'ArmetStore',
   whatsappNumber: '62895406016635',
   whatsappGroupUrl: 'https://chat.whatsapp.com/DsiHHX5C8H5DJYSLkK5ppx?s=cl&p=a&iam=2',
   isOpen: true,

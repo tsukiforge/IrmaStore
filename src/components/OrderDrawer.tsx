@@ -190,7 +190,7 @@ export function OrderDrawer({
 
   const cleanDirectUsername = username.trim().replace(/^@/, '');
   const directWaLines = [
-    'Halo Admin *IrmaStore*,',
+    'Halo Admin *ArmetStore*,',
     'Saya ingin menanyakan / memesan paket berikut:',
     '────────────────────',
     `Paket      : ${product.name}`,
@@ -582,7 +582,7 @@ export function OrderDrawer({
                   className="w-full px-4 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm text-[#221B30] placeholder:text-[#877D99] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
                 />
                 <p className="text-xs text-[#625874] mt-1.5">
-                  Nomor kamu disimpan aman dan hanya dapat dilihat oleh admin IrmaStore.
+                  Nomor kamu disimpan aman dan hanya dapat dilihat oleh admin ArmetStore.
                 </p>
               </div>
 
