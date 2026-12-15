@@ -133,6 +133,9 @@ export function AdminPage() {
 
   // Settings form
   const [settingsForm, setSettingsForm] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
+  const [priceRateInput, setPriceRateInput] = useState(
+    String(DEFAULT_STORE_SETTINGS.pricePerRobux || 150)
+  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Browser notification state
@@ -340,6 +343,7 @@ export function AdminPage() {
           const loaded = { ...DEFAULT_STORE_SETTINGS, ...(snap.data() as Partial<StoreSettings>) };
           setSettings(loaded);
           setSettingsForm(loaded);
+          setPriceRateInput(String(loaded.pricePerRobux || 150));
         }
       },
       () => {}
@@ -725,9 +729,15 @@ export function AdminPage() {
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedRate = Math.round(Number(priceRateInput));
+    if (!Number.isFinite(parsedRate) || parsedRate < 10 || parsedRate > 10000) {
+      notifyToast('Harga per Robux harus antara Rp10 hingga Rp10.000.');
+      return;
+    }
+
     setSavingSettings(true);
     try {
-      const rateNum = Math.max(10, Math.min(10000, Math.round(Number(settingsForm.pricePerRobux) || 150)));
+      const previousRate = settings.pricePerRobux || 150;
       await setDoc(doc(db, 'settings', 'store'), {
         storeName: settingsForm.storeName.trim() || 'IrmaStore',
         whatsappNumber: settingsForm.whatsappNumber.replace(/\D/g, '') || '62895406016635',
@@ -736,10 +746,27 @@ export function AdminPage() {
         storeAnnouncement: settingsForm.storeAnnouncement.trim().slice(0, 300),
         midmanFeeInfo: settingsForm.midmanFeeInfo.trim().slice(0, 600),
         operatingHours: settingsForm.operatingHours.trim().slice(0, 100),
-        pricePerRobux: rateNum,
+        pricePerRobux: parsedRate,
         updatedAt: serverTimestamp(),
       });
-      notifyToast('Pengaturan toko berhasil disimpan secara real-time.');
+
+      // Keep existing standard robux-* product documents synced when rate changes
+      const tierDocs = products.filter((p) => p.id.startsWith('robux-'));
+      if (parsedRate !== previousRate && tierDocs.length > 0) {
+        const batch = writeBatch(db);
+        tierDocs.forEach((p) => {
+          batch.update(doc(db, 'products', p.id), {
+            price: p.robux * parsedRate,
+            updatedAt: serverTimestamp(),
+          });
+        });
+        await batch.commit();
+        notifyToast(
+          `Pengaturan & ${tierDocs.length} harga paket berhasil disinkronkan ke Rp${parsedRate}/Robux.`
+        );
+      } else {
+        notifyToast('Pengaturan toko berhasil disimpan secara real-time.');
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'settings/store');
     } finally {
@@ -1756,17 +1783,14 @@ export function AdminPage() {
                   required
                   min={10}
                   max={10000}
-                  value={settingsForm.pricePerRobux ?? 150}
-                  onChange={(e) =>
-                    setSettingsForm((prev) => ({
-                      ...prev,
-                      pricePerRobux: Number(e.target.value) || 150,
-                    }))
-                  }
+                  value={priceRateInput}
+                  onChange={(e) => setPriceRateInput(e.target.value)}
                   className="w-full sm:w-48 px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
                 />
                 <p className="text-[11px] text-[#877D99] mt-1">
-                  Default Rp150/Robux (10R = Rp1.500, 100R = Rp15.000, 2000R = Rp300.000).
+                  Default Rp150/Robux (10R = Rp1.500, 100R = Rp15.000, 2000R = Rp300.000). Mengubah
+                  nilai ini lalu klik Simpan Pengaturan akan otomatis menyinkronkan semua paket
+                  standar.
                 </p>
               </div>
 

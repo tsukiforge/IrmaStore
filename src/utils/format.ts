@@ -4,6 +4,17 @@ export function formatIDR(amount: number): string {
   return `Rp${Math.round(amount).toLocaleString('id-ID')}`;
 }
 
+// Reference rate for Malaysia (MYR) display — orders settle using exact IDR price
+export const IDR_PER_MYR = 3500;
+
+export function formatMYR(idrAmount: number): string {
+  const myr = idrAmount / IDR_PER_MYR;
+  return `RM${myr.toLocaleString('en-MY', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 export function generateOrderId(): string {
   const now = new Date();
   const y = String(now.getFullYear()).slice(-2);
@@ -63,25 +74,28 @@ export function buildOrderWhatsAppMessage(params: {
   promoCode?: string;
   discountAmount?: number;
 }): string {
+  const cleanUsername = params.username.trim().replace(/^@/, '');
+  const formattedRobux = Math.round(params.robux).toLocaleString('id-ID');
   const formattedPrice = formatIDR(params.price);
-  const promoLine =
-    params.promoCode && params.discountAmount && params.discountAmount > 0
-      ? `\n🎟️ Kode Promo: ${params.promoCode} (-${formatIDR(params.discountAmount)})`
-      : '';
-  return `Halo Admin IrmaStore! 💜
-Saya ingin melakukan pemesanan Robux.
-📦 DETAIL PESANAN
-━━━━━━━━━━━━━━
-🛒 Produk: Ready Robux via Username
-🎮 Username Roblox: ${params.username}
-💎 Jumlah: ${params.robux} Robux${promoLine}
-💰 Total: ${formattedPrice}
-📌 METODE PEMESANAN
-Via Username
-🆔 Order ID: ${params.orderId}
-Mohon informasi pembayaran dan instruksi selanjutnya.
-Terima kasih!
-— IrmaStore`;
+  const hasPromo = Boolean(params.promoCode && params.discountAmount && params.discountAmount > 0);
+  const subtotal = hasPromo ? params.price + (params.discountAmount || 0) : params.price;
+  const pricingLines = hasPromo
+    ? `\nSubtotal   : ${formatIDR(subtotal)}\nPromo      : ${params.promoCode} (-${formatIDR(params.discountAmount || 0)})`
+    : '';
+
+  return `*PESANAN BARU — IRMASTORE*
+────────────────────
+Order ID   : \`${params.orderId}\`
+Produk     : Ready Robux via Username
+Jumlah     : ${formattedRobux} Robux
+Username   : @${cleanUsername}${pricingLines}
+────────────────────
+*Total Bayar : ${formattedPrice}*
+
+Mohon informasi metode pembayaran dan instruksi selanjutnya.
+
+Terima kasih,
+*IrmaStore*`;
 }
 
 export function buildOrderWhatsAppUrl(params: {
@@ -107,14 +121,21 @@ export function buildAdminFollowUpUrl(params: {
   status: string;
 }): string {
   const cleanPhone = formatWhatsappForUrl(params.customerPhone);
-  const msg = `Halo kak! Pesanan IrmaStore kamu:
-🆔 Order ID: ${params.orderId}
-🎮 Username: ${params.username}
-💎 Jumlah: ${params.robux} Robux (${formatIDR(params.price)})
-📌 Status saat ini: ${params.status}
+  const cleanUsername = params.username.trim().replace(/^@/, '');
+  const formattedRobux = Math.round(params.robux).toLocaleString('id-ID');
+  const msg = `Halo kak, berikut pembaruan pesanan Anda di *IrmaStore*:
+────────────────────
+Order ID   : \`${params.orderId}\`
+Username   : @${cleanUsername}
+Paket      : ${formattedRobux} Robux
+Total      : ${formatIDR(params.price)}
+Status     : *${params.status}*
+────────────────────
 
-Ada yang ingin kami bantu terkait instruksi pembayaran atau proses pengiriman?
-— Admin IrmaStore 💜`;
+Ada yang dapat kami bantu terkait pembayaran atau proses pengiriman?
+
+Salam hangat,
+*Admin IrmaStore*`;
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
 }
 

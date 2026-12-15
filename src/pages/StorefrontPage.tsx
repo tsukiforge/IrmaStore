@@ -24,7 +24,7 @@ import {
   ROBUX_TIERS,
   StoreSettings,
 } from '../types/store';
-import { formatIDR, formatWhatsappForUrl } from '../utils/format';
+import { formatIDR, formatMYR, formatWhatsappForUrl } from '../utils/format';
 import { Navbar } from '../components/Navbar';
 import { OrderDrawer } from '../components/OrderDrawer';
 import { OrderTrackerModal } from '../components/OrderTrackerModal';
@@ -36,7 +36,7 @@ const PACK_IMAGE = '/src/assets/images/robux_showcase_lavender_1797231015733.jpg
 
 const SEEN_STORAGE_KEY = 'irmastore_seen_announcements';
 
-type PriceFilter = 'all' | 'small' | 'mid' | 'large' | 'xlarge';
+type PriceFilter = 'all' | 'small' | 'mid' | 'large' | 'xlarge' | 'malaysia';
 
 function readSeenIds(): string[] {
   try {
@@ -71,7 +71,9 @@ export function StorefrontPage() {
   const [communityImgFailed, setCommunityImgFailed] = useState(false);
   const [packImgFailed, setPackImgFailed] = useState(false);
 
+  const [liveToast, setLiveToast] = useState<AnnouncementRecord | null>(null);
   const annInitialLoadedRef = useRef(false);
+  const isMalaysiaView = priceFilter === 'malaysia';
 
   const ratePerRobux = settings.pricePerRobux || DEFAULT_PRICE_PER_ROBUX;
   const customRobuxAmount = Math.max(10, Math.min(100000, Math.floor(Number(customRobuxInput) || 0)));
@@ -134,11 +136,12 @@ export function StorefrontPage() {
             return tb - ta;
           });
 
-        // Push live browser/PWA notification when admin publishes a new announcement
+        // Push live in-app toast + browser/PWA notification when admin publishes a new announcement
         if (annInitialLoadedRef.current) {
           const added = snap.docChanges().filter((c) => c.type === 'added');
           if (added.length > 0) {
-            const latest = added[0].doc.data() as AnnouncementRecord;
+            const latest = { id: added[0].doc.id, ...added[0].doc.data() } as AnnouncementRecord;
+            setLiveToast(latest);
             void showBrowserNotification(latest.title, latest.message, {
               url: '/',
               playSound: true,
@@ -227,6 +230,7 @@ export function StorefrontPage() {
       if (priceFilter === 'mid') return p.robux >= 150 && p.robux <= 500;
       if (priceFilter === 'large') return p.robux >= 550 && p.robux <= 1000;
       if (priceFilter === 'xlarge') return p.robux >= 1100;
+      // 'all' and 'malaysia' show the full 10R-2000R catalog
       return true;
     });
   }, [catalogProducts, priceFilter]);
@@ -359,7 +363,8 @@ export function StorefrontPage() {
                 <span className="font-mono font-semibold text-[#221B30] tabular-nums">
                   {formatIDR(ratePerRobux)}
                 </span>{' '}
-                per 1 Robux (contoh: 10R = Rp1.500, 100R = Rp15.000, 1000R = Rp150.000).
+                per 1 Robux (contoh: 10R = {formatIDR(10 * ratePerRobux)}, 100R ={' '}
+                {formatIDR(100 * ratePerRobux)}, 1000R = {formatIDR(1000 * ratePerRobux)}).
               </p>
 
               <div className="flex flex-wrap gap-2 pt-1">
@@ -402,9 +407,16 @@ export function StorefrontPage() {
 
               <div className="flex items-baseline justify-between pt-2 border-t border-[#E8DFF5]">
                 <span className="text-sm text-[#625874]">Estimasi Total</span>
-                <span className="font-mono text-2xl font-bold text-[#7C5CBF] tabular-nums">
-                  {formatIDR(customPrice)}
-                </span>
+                <div className="text-right">
+                  <span className="font-mono text-2xl font-bold text-[#7C5CBF] tabular-nums block">
+                    {isMalaysiaView ? formatMYR(customPrice) : formatIDR(customPrice)}
+                  </span>
+                  <span className="text-[11px] font-mono text-[#877D99] tabular-nums">
+                    {isMalaysiaView
+                      ? `≈ ${formatIDR(customPrice)} (IDR)`
+                      : `≈ ${formatMYR(customPrice)} (MYR)`}
+                  </span>
+                </div>
               </div>
 
               <button
@@ -438,6 +450,7 @@ export function StorefrontPage() {
                     { id: 'mid', label: '150–500R' },
                     { id: 'large', label: '550–1000R' },
                     { id: 'xlarge', label: '1100–2000R' },
+                    { id: 'malaysia', label: 'Malaysia (MYR)' },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -456,6 +469,14 @@ export function StorefrontPage() {
               </div>
             )}
           </div>
+
+          {isMalaysiaView && (
+            <div className="mb-6 rounded-xl bg-[#F3EFFA] border border-[#E8DFF5] px-4 py-3 text-xs text-[#403652]">
+              <strong className="text-[#221B30]">Kategori Malaysia (MYR):</strong> Harga ditampilkan
+              dalam Ringgit Malaysia sebagai estimasi referensi (pembayaran tetap mengikuti nominal
+              IDR yang tertera).
+            </div>
+          )}
 
           {productsLoading && catalogProducts.length === 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -496,7 +517,12 @@ export function StorefrontPage() {
                       {product.robux}R
                     </h3>
                     <p className="font-mono text-sm font-semibold text-[#7C5CBF] mt-0.5 tabular-nums">
-                      {formatIDR(product.price)}
+                      {isMalaysiaView ? formatMYR(product.price) : formatIDR(product.price)}
+                    </p>
+                    <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
+                      {isMalaysiaView
+                        ? `(${formatIDR(product.price)})`
+                        : `≈ ${formatMYR(product.price)}`}
                     </p>
                     <button
                       type="button"
@@ -667,7 +693,8 @@ export function StorefrontPage() {
       <footer className="border-t border-[#E8DFF5] bg-[#FAF9FC]">
         <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#625874]">
           <p>
-            © {new Date().getFullYear()} {settings.storeName}. Robux via Username.
+            © {new Date().getFullYear()} {settings.storeName}. Robux via Username · Support
+            Indonesia (IDR) & Malaysia (MYR).
           </p>
           <div className="flex items-center gap-6">
             <button
@@ -691,6 +718,31 @@ export function StorefrontPage() {
           </div>
         </div>
       </footer>
+
+      {liveToast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 w-[calc(100vw-2.5rem)] max-w-sm bg-white border border-[#E8DFF5] rounded-2xl shadow-lg p-4 flex items-start gap-3"
+        >
+          <div className="flex-1 min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7C5CBF]">
+              Pengumuman Baru
+            </p>
+            <p className="text-sm font-semibold text-[#221B30] mt-0.5 truncate">
+              {liveToast.title}
+            </p>
+            <p className="text-xs text-[#625874] mt-1 leading-relaxed">{liveToast.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLiveToast(null)}
+            aria-label="Tutup notifikasi"
+            className="text-[#877D99] hover:text-[#221B30] shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       <OrderDrawer
         product={selectedProduct}

@@ -19,6 +19,7 @@ import {
   buildOrderWhatsAppUrl,
   calculatePromoDiscount,
   formatIDR,
+  formatMYR,
   formatWhatsappForUrl,
   generateOrderId,
   maskWhatsapp,
@@ -187,15 +188,23 @@ export function OrderDrawer({
     }
   };
 
+  const cleanDirectUsername = username.trim().replace(/^@/, '');
+  const directWaLines = [
+    'Halo Admin *IrmaStore*,',
+    'Saya ingin menanyakan / memesan paket berikut:',
+    '────────────────────',
+    `Paket      : ${product.name}`,
+    ...(cleanDirectUsername ? [`Username   : @${cleanDirectUsername}`] : []),
+    ...(appliedPromo && discountAmount > 0
+      ? [`Promo      : ${appliedPromo.code} (-${formatIDR(discountAmount)})`]
+      : []),
+    `*Total     : ${formatIDR(finalPrice)}*`,
+    '────────────────────',
+    'Mohon informasinya. Terima kasih.',
+  ];
   const directWaUrl = `https://wa.me/${formatWhatsappForUrl(
     adminWhatsapp || '62895406016635'
-  )}?text=${encodeURIComponent(
-    `Halo Admin IrmaStore! 💜 Saya ingin tanya / pesan paket ${product.name} (${formatIDR(
-      finalPrice
-    )}) langsung via WhatsApp.${
-      appliedPromo ? `\nKode Promo: ${appliedPromo.code} (-${formatIDR(discountAmount)})` : ''
-    }${username.trim() ? `\nUsername Roblox: ${username.trim()}` : ''}`
-  )}`;
+  )}?text=${encodeURIComponent(directWaLines.join('\n'))}`;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -444,6 +453,9 @@ export function OrderDrawer({
                   <p className="font-mono text-xl font-semibold text-[#7C5CBF] tabular-nums">
                     {formatIDR(product.price)}
                   </p>
+                  <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
+                    ≈ {formatMYR(product.price)} (MYR)
+                  </p>
                 </div>
               </div>
 
@@ -607,7 +619,7 @@ export function OrderDrawer({
                 {appliedPromo && discountAmount > 0 && (
                   <p className="mt-1.5 text-xs text-[#166534]">
                     Promo <span className="font-mono font-semibold">{appliedPromo.code}</span>{' '}
-                    aktif — hemat {formatIDR(discountAmount)}.
+                    aktif — hemat {formatIDR(discountAmount)} (≈ {formatMYR(discountAmount)}).
                   </p>
                 )}
                 {promoError && <p className="mt-1.5 text-xs text-[#991B1B]">{promoError}</p>}
@@ -625,15 +637,20 @@ export function OrderDrawer({
                   <div className="flex items-center justify-between text-xs text-[#625874]">
                     <span>Diskon ({appliedPromo?.code})</span>
                     <span className="font-mono text-[#166534] tabular-nums">
-                      -{formatIDR(discountAmount)}
+                      -{formatIDR(discountAmount)} (≈ -{formatMYR(discountAmount)})
                     </span>
                   </div>
                 )}
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-[#625874]">Total otomatis</span>
-                  <span className="font-mono font-semibold text-[#221B30] tabular-nums">
-                    {formatIDR(finalPrice)}
-                  </span>
+                  <div className="text-right">
+                    <span className="font-mono font-semibold text-[#221B30] tabular-nums block">
+                      {formatIDR(finalPrice)}
+                    </span>
+                    <span className="font-mono text-[11px] text-[#877D99] tabular-nums">
+                      ≈ {formatMYR(finalPrice)} (MYR)
+                    </span>
+                  </div>
                 </div>
                 <button
                   type="submit"
