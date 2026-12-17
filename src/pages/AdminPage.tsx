@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertCircle,
   Bell,
   CheckCircle2,
   ExternalLink,
@@ -41,10 +42,12 @@ import {
 } from 'firebase/firestore';
 import {
   auth,
+  BOOTSTRAPPED_ADMIN_EMAILS,
   db,
   googleProvider,
   handleFirestoreError,
   OperationType,
+  playOrderAlertSound,
   requestNotificationPermission,
   showBrowserNotification,
   supportsBrowserNotifications,
@@ -60,19 +63,20 @@ import {
   OrderStatus,
   Product,
   PromoRecord,
+  ROBUX_TIERS,
   StoreSettings,
 } from '../types/store';
 import {
   buildAdminFollowUpUrl,
+  calculatePromoDiscount,
   formatIDR,
   formatTimestamp,
   getStatusLabel,
   getStatusStyle,
+  validateCustomerWhatsappForDelivery,
 } from '../utils/format';
 
 type AdminTab = 'dashboard' | 'orders' | 'products' | 'promos' | 'notifications' | 'settings';
-
-const BOOTSTRAPPED_ADMIN_EMAILS = ['faizinu61@gmail.com', 'rtxalham@gmail.com'];
 
 export function AdminPage() {
   const [authReady, setAuthReady] = useState(false);
@@ -105,6 +109,14 @@ export function AdminPage() {
   const [editStatus, setEditStatus] = useState<OrderStatus>('Pending');
   const [editAdminNote, setEditAdminNote] = useState('');
   const [savingOrder, setSavingOrder] = useState(false);
+  const [orderEditError, setOrderEditError] = useState<string | null>(null);
+  const [completedWaTarget, setCompletedWaTarget] = useState<{
+    orderId: string;
+    username: string;
+    waUrl: string;
+    phone: string;
+  } | null>(null);
+  const [latestOrderAlert, setLatestOrderAlert] = useState<OrderRecord | null>(null);
 
   // Product form
   const [productModalOpen, setProductModalOpen] = useState(false);
@@ -118,12 +130,11 @@ export function AdminPage() {
   const [savingProduct, setSavingProduct] = useState(false);
   const [productTierFilter, setProductTierFilter] = useState<'ALL' | 'cheap' | 'mid' | 'expensive'>('ALL');
 
-  // Promo form
+  // Promo form (simple & clear 3-step builder)
   const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [promoTargetChoice, setPromoTargetChoice] = useState<string>('tier:100');
   const [promoType, setPromoType] = useState<'percent' | 'fixed'>('percent');
-  const [promoValue, setPromoValue] = useState('10');
-  const [promoMinOrder, setPromoMinOrder] = useState('15000');
-  const [promoMaxDiscount, setPromoMaxDiscount] = useState('20000');
+  const [promoValue, setPromoValue] = useState('12');
   const [savingPromo, setSavingPromo] = useState(false);
 
   // Announcement form
@@ -143,6 +154,7 @@ export function AdminPage() {
     supportsBrowserNotifications() ? Notification.permission : 'unsupported'
   );
   const initialOrdersLoadedRef = useRef(false);
+  const knownOrderIdsRef = useRef<Set<string>>(new Set());
 
   const notifyToast = (msg: string) => {
     setToast(msg);
@@ -235,19 +247,23 @@ export function AdminPage() {
       ordersQuery,
       (snap) => {
         const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as OrderRecord);
-        if (initialOrdersLoadedRef.current) {
-          const added = snap.docChanges().filter((c) => c.type === 'added');
-          if (added.length > 0) {
-            const first = added[0].doc.data() as OrderRecord;
+        if (!initialOrdersLoadedRef.current) {
+          knownOrderIdsRef.current = new Set(list.map((o) => o.id));
+          initialOrdersLoadedRef.current = true;
+        } else {
+          const newOrders = list.filter((o) => !knownOrderIdsRef.current.has(o.id));
+          list.forEach((o) => knownOrderIdsRef.current.add(o.id));
+          if (newOrders.length > 0) {
+            const first = newOrders[0];
+            setLatestOrderAlert(first);
             void showBrowserNotification(
-              'Pesanan Baru IrmaStore',
-              `${first.robloxUsername} memesan ${first.robux} Robux (${formatIDR(first.price)})`,
-              { url: '/admin', playSound: true }
+              'Pesanan Baru IrmaStore!',
+              `${first.robloxUsername} memesan ${first.robux} Robux (${formatIDR(first.price)}) · ${first.orderId}`,
+              { url: '/admin', playSound: true, requireInteraction: true }
             );
             notifyToast(`Pesanan baru masuk: ${first.orderId}`);
           }
         }
-        initialOrdersLoadedRef.current = true;
         setOrders(list);
       },
       (err) => {
@@ -370,6 +386,16 @@ export function AdminPage() {
     };
   }, [orders]);
 
+  useEffect(() => {
+    if (!isAdminVerified) return;
+    const prevTitle = document.title;
+    document.title =
+      stats.pending > 0 ? `(${stats.pending}) Pesanan Baru — IrmaStore Admin` : 'IrmaStore Admin';
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [isAdminVerified, stats.pending]);
+
   const unreadNotifCount = useMemo(
     () => notifications.filter((n) => !n.isRead).length,
     [notifications]
@@ -395,6 +421,61 @@ export function AdminPage() {
       return true;
     });
   }, [products, productTierFilter]);
+
+  // Complete Robux package options for automatic promo builder (synced with Firestore prices + rate)
+  const promoCatalogOptions = useMemo(() => {
+    const rate = settings.pricePerRobux || 150;
+    const map = new Map<number, { robux: number; price: number; name: string }>();
+    ROBUX_TIERS.forEach((r) => {
+      map.set(r, { robux: r, price: r * rate, name: `${r} Robux` });
+    });
+    products.forEach((p) => {
+      if (p.isActive) {
+        map.set(p.robux, { robux: p.robux, price: p.price, name: p.name });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.robux - b.robux);
+  }, [products, settings.pricePerRobux]);
+
+  const promoPreviewItems = useMemo(() => {
+    const rate = settings.pricePerRobux || 150;
+    const val = Math.max(0, Math.floor(Number(promoValue) || 0));
+
+    let sampleRobux: number[];
+    let minOrderAuto = 0;
+
+    if (promoTargetChoice.startsWith('tier:')) {
+      const tier = Number(promoTargetChoice.slice(5)) || 100;
+      sampleRobux = [tier];
+      minOrderAuto = promoCatalogOptions.find((o) => o.robux === tier)?.price ?? tier * rate;
+    } else if (promoTargetChoice.startsWith('min:')) {
+      const minTier = Number(promoTargetChoice.slice(4)) || 100;
+      minOrderAuto = promoCatalogOptions.find((o) => o.robux === minTier)?.price ?? minTier * rate;
+      sampleRobux = promoCatalogOptions
+        .filter((o) => o.robux >= minTier)
+        .slice(0, 3)
+        .map((o) => o.robux);
+    } else {
+      sampleRobux = [100, 500, 1000];
+    }
+
+    return sampleRobux.map((r) => {
+      const found = promoCatalogOptions.find((o) => o.robux === r);
+      const originalPrice = found ? found.price : r * rate;
+      const discount = calculatePromoDiscount(originalPrice, {
+        discountType: promoType,
+        discountValue: val,
+        minOrder: minOrderAuto,
+        maxDiscount: 0,
+      });
+      return {
+        robux: r,
+        originalPrice,
+        discount,
+        finalPrice: Math.max(0, originalPrice - discount),
+      };
+    });
+  }, [promoCatalogOptions, promoTargetChoice, promoType, promoValue, settings.pricePerRobux]);
 
   const handleGoogleLogin = async () => {
     setAuthError(null);
@@ -427,19 +508,69 @@ export function AdminPage() {
     await signOut(auth);
     setIsAdminVerified(false);
     initialOrdersLoadedRef.current = false;
+    knownOrderIdsRef.current = new Set();
+  };
+
+  const openWhatsAppTab = (url: string) => {
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   };
 
   const openEditOrder = (order: OrderRecord) => {
     setEditingOrder(order);
     setEditStatus(order.status);
     setEditAdminNote(order.adminNote || '');
+    setOrderEditError(null);
   };
 
-  const handleSaveOrderUpdate = async (e: React.FormEvent) => {
+  const handleSaveOrderUpdate = async (e: React.FormEvent, skipWaCheck = false) => {
     e.preventDefault();
     if (!editingOrder) return;
+    setOrderEditError(null);
     setSavingOrder(true);
     try {
+      let autoWaUrl: string | null = null;
+      let resolvedWaDigits = '';
+
+      if (editStatus === 'Completed' && !skipWaCheck) {
+        let rawPhone = privatePhones[editingOrder.id] || '';
+        if (!rawPhone) {
+          try {
+            const privateSnap = await getDoc(doc(db, 'orderPrivate', editingOrder.id));
+            if (privateSnap.exists()) {
+              rawPhone = String((privateSnap.data() as OrderPrivateRecord).whatsapp || '');
+            }
+          } catch {
+            // Fall through to validation error if private phone lookup fails
+          }
+        }
+
+        const waCheck = validateCustomerWhatsappForDelivery(rawPhone);
+        if (!waCheck.valid) {
+          const errMsg = `${waCheck.error} Status belum diubah ke Completed karena pesan WhatsApp pembeli tidak dapat dikirim.`;
+          setOrderEditError(errMsg);
+          notifyToast(waCheck.error || 'Nomor WhatsApp pembeli tidak terdaftar.');
+          setSavingOrder(false);
+          return;
+        }
+
+        resolvedWaDigits = waCheck.waDigits;
+        autoWaUrl = buildAdminFollowUpUrl({
+          customerPhone: waCheck.waDigits,
+          orderId: editingOrder.orderId,
+          username: editingOrder.robloxUsername,
+          robux: editingOrder.robux,
+          price: editingOrder.price,
+          status: 'Completed',
+          adminNote: editAdminNote.trim(),
+        });
+      }
+
       const batch = writeBatch(db);
       const orderRef = doc(db, 'orders', editingOrder.id);
       batch.update(orderRef, {
@@ -473,8 +604,22 @@ export function AdminPage() {
       }
 
       await batch.commit();
+      const updatedOrder = editingOrder;
       setEditingOrder(null);
-      notifyToast(`Pesanan ${editingOrder.orderId} berhasil diperbarui.`);
+      setOrderEditError(null);
+
+      if (autoWaUrl) {
+        setCompletedWaTarget({
+          orderId: updatedOrder.orderId,
+          username: updatedOrder.robloxUsername,
+          waUrl: autoWaUrl,
+          phone: resolvedWaDigits,
+        });
+        openWhatsAppTab(autoWaUrl);
+        notifyToast(`Pesanan ${updatedOrder.orderId} selesai! Mengarahkan ke WhatsApp pembeli.`);
+      } else {
+        notifyToast(`Pesanan ${updatedOrder.orderId} berhasil diperbarui.`);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `orders/${editingOrder.id}`);
     } finally {
@@ -622,17 +767,39 @@ export function AdminPage() {
     }
   };
 
+  const handleGeneratePromoCode = () => {
+    const val = Math.max(1, Math.floor(Number(promoValue) || 10));
+    const suffix = promoType === 'percent' ? `${val}` : `${Math.max(1, Math.round(val / 1000))}K`;
+    const tierHint = promoTargetChoice.startsWith('tier:')
+      ? `R${promoTargetChoice.slice(5)}`
+      : promoTargetChoice.startsWith('min:')
+        ? `MIN${promoTargetChoice.slice(4)}`
+        : '';
+    setPromoCodeInput(`ARMETT${tierHint}${suffix}`.slice(0, 24));
+  };
+
   const handleCreatePromo = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = promoCodeInput.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     const value = Math.floor(Number(promoValue) || 0);
-    const minOrder = Math.max(0, Math.floor(Number(promoMinOrder) || 0));
-    const maxDiscount =
-      promoType === 'percent' ? Math.max(0, Math.floor(Number(promoMaxDiscount) || 0)) : 0;
 
     if (code.length < 3 || value < 1 || (promoType === 'percent' && value > 100)) {
       notifyToast('Kode promo minimal 3 karakter dan nilai diskon harus valid.');
       return;
+    }
+
+    const rate = settings.pricePerRobux || 150;
+    let computedMinOrder = 0;
+    let targetRobux: number[] = [];
+
+    if (promoTargetChoice.startsWith('tier:')) {
+      const tier = Number(promoTargetChoice.slice(5)) || 100;
+      targetRobux = [tier];
+      computedMinOrder = promoCatalogOptions.find((o) => o.robux === tier)?.price ?? tier * rate;
+    } else if (promoTargetChoice.startsWith('min:')) {
+      const minTier = Number(promoTargetChoice.slice(4)) || 100;
+      computedMinOrder =
+        promoCatalogOptions.find((o) => o.robux === minTier)?.price ?? minTier * rate;
     }
 
     setSavingPromo(true);
@@ -641,8 +808,9 @@ export function AdminPage() {
         code,
         discountType: promoType,
         discountValue: value,
-        minOrder,
-        maxDiscount,
+        minOrder: computedMinOrder,
+        maxDiscount: 0,
+        targetRobux,
         isActive: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -986,13 +1154,86 @@ export function AdminPage() {
         </header>
 
         <div className="p-6 max-w-6xl space-y-6">
+          {latestOrderAlert && (
+            <div className="bg-[#EDE7F8] border border-[#CBB8EE] rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <Bell className="w-5 h-5 text-[#543991] shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-bold text-[#221B30]">
+                    Pesanan Baru Masuk: {latestOrderAlert.orderId}
+                  </p>
+                  <p className="text-xs text-[#403652] mt-0.5">
+                    @{latestOrderAlert.robloxUsername} memesan {latestOrderAlert.robux} Robux (
+                    {formatIDR(latestOrderAlert.price)})
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    openEditOrder(latestOrderAlert);
+                    setLatestOrderAlert(null);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#7C5CBF] text-white text-xs font-semibold hover:bg-[#6A4BAE] cursor-pointer"
+                >
+                  Kelola Pesanan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLatestOrderAlert(null)}
+                  className="px-2.5 py-2 rounded-xl text-xs text-[#625874] hover:bg-white/60 cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          )}
+
+          {completedWaTarget && (
+            <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <CheckCircle2 className="w-5 h-5 text-[#166534] shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-semibold text-[#14532D]">
+                    {completedWaTarget.orderId} selesai — pesan otomatis ke WhatsApp @
+                    {completedWaTarget.username} ({completedWaTarget.phone})
+                  </p>
+                  <p className="text-xs text-[#166534] mt-0.5">
+                    Jika tab WhatsApp tidak terbuka otomatis karena blokir pop-up, klik tombol di
+                    samping.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={completedWaTarget.waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#166534] text-white text-xs font-semibold hover:bg-[#14532D]"
+                >
+                  Kirim WhatsApp
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setCompletedWaTarget(null)}
+                  className="p-1.5 rounded-lg text-[#166534] hover:bg-[#DCFCE7] cursor-pointer"
+                  aria-label="Tutup"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* TAB 1: DASHBOARD */}
           {activeTab === 'dashboard' && (
             <>
               <div className="bg-white border border-[#E8DFF5] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-semibold text-[#221B30]">
-                    Notifikasi Order Langsung di HP
+                    Notifikasi Order Langsung di HP / PWA
                   </p>
                   <p className="text-xs text-[#625874] mt-0.5">
                     Status izin:{' '}
@@ -1006,6 +1247,10 @@ export function AdminPage() {
                             : 'Belum diaktifkan'}
                     </span>
                   </p>
+                  <p className="text-[11px] text-[#877D99] mt-1">
+                    Biarkan halaman admin atau aplikasi PWA tetap terbuka di tab latar belakang agar
+                    suara & notifikasi order masuk langsung muncul.
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <PWAInstallButton label="Install di HP" variant="subtle" />
@@ -1013,13 +1258,14 @@ export function AdminPage() {
                     <button
                       type="button"
                       onClick={async () => {
+                        playOrderAlertSound();
                         const res = await requestNotificationPermission();
                         setNotifPerm(res);
                         if (res === 'granted') {
                           await showBrowserNotification(
                             'Notifikasi IrmaStore Aktif',
                             'Pesanan baru akan muncul langsung di HP Anda.',
-                            { url: '/admin', playSound: true }
+                            { url: '/admin', playSound: true, requireInteraction: true }
                           );
                         }
                       }}
@@ -1031,13 +1277,14 @@ export function AdminPage() {
                   {notifPerm === 'granted' && (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        playOrderAlertSound();
                         void showBrowserNotification(
                           'Test Notifikasi IrmaStore',
                           'Ini contoh notifikasi pesanan baru yang akan muncul di HP Anda.',
-                          { url: '/admin', playSound: true }
-                        )
-                      }
+                          { url: '/admin', playSound: true, requireInteraction: true }
+                        );
+                      }}
                       className="px-3.5 py-2 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-xs font-medium text-[#543991] hover:bg-[#F3EFFA] transition-colors cursor-pointer"
                     >
                       Test Notifikasi
@@ -1228,7 +1475,7 @@ export function AdminPage() {
                                 </span>
                               </td>
                               <td className="px-5 py-3 text-right whitespace-nowrap space-x-3">
-                                {realPhone && (
+                                {validateCustomerWhatsappForDelivery(realPhone).valid ? (
                                   <a
                                     href={buildAdminFollowUpUrl({
                                       customerPhone: realPhone,
@@ -1237,6 +1484,7 @@ export function AdminPage() {
                                       robux: o.robux,
                                       price: o.price,
                                       status: o.status,
+                                      adminNote: o.adminNote,
                                     })}
                                     target="_blank"
                                     rel="noopener noreferrer"
@@ -1245,6 +1493,10 @@ export function AdminPage() {
                                     WA
                                     <ExternalLink className="w-3 h-3" />
                                   </a>
+                                ) : (
+                                  <span className="text-[11px] text-[#991B1B]">
+                                    WA tidak terdaftar
+                                  </span>
                                 )}
                                 <button
                                   type="button"
@@ -1421,45 +1673,56 @@ export function AdminPage() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <form
                 onSubmit={handleCreatePromo}
-                className="lg:col-span-5 bg-white border border-[#E8DFF5] rounded-2xl p-6 space-y-4 h-fit"
+                className="lg:col-span-5 bg-white border border-[#E8DFF5] rounded-2xl p-6 space-y-5 h-fit"
               >
-                <h2 className="font-display text-base font-semibold text-[#221B30]">
-                  Buat Kode Promo Baru
-                </h2>
-
                 <div>
-                  <label className="block text-xs font-medium text-[#403652] mb-1">
-                    Kode Promo (huruf kapital)
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={promoCodeInput}
-                    onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
-                    placeholder="Contoh: IRMA10 atau HEMAT5K"
-                    maxLength={24}
-                    className="w-full px-3.5 py-2 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono uppercase"
-                  />
+                  <h2 className="font-display text-base font-semibold text-[#221B30]">
+                    Buat Kode Promo
+                  </h2>
+                  <p className="text-xs text-[#625874] mt-0.5">
+                    Pilih paket, isi diskon, lalu lihat langsung harga jadinya.
+                  </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-[#403652] mb-1">
-                      Tipe Diskon
-                    </label>
-                    <select
-                      value={promoType}
-                      onChange={(e) => setPromoType(e.target.value as 'percent' | 'fixed')}
-                      className="w-full px-3 py-2 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm"
-                    >
-                      <option value="percent">Persen (%)</option>
-                      <option value="fixed">Nominal (Rp)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#403652] mb-1">
-                      {promoType === 'percent' ? 'Diskon (%)' : 'Potongan (Rp)'}
-                    </label>
+                {/* 1. Pilih Paket */}
+                <div>
+                  <label className="block text-xs font-medium text-[#403652] mb-1.5">
+                    1. Paket Robux
+                  </label>
+                  <select
+                    value={promoTargetChoice}
+                    onChange={(e) => setPromoTargetChoice(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-medium text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
+                  >
+                    <option value="all">Semua Paket (10R – 2000R)</option>
+                    <optgroup label="Khusus 1 Paket">
+                      {promoCatalogOptions.map((o) => (
+                        <option key={o.robux} value={`tier:${o.robux}`}>
+                          {o.robux} Robux — {formatIDR(o.price)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Minimal Order Paket">
+                      {[50, 100, 300, 500, 1000].map((minR) => {
+                        const minPrice =
+                          promoCatalogOptions.find((o) => o.robux === minR)?.price ??
+                          minR * (settings.pricePerRobux || 150);
+                        return (
+                          <option key={minR} value={`min:${minR}`}>
+                            Mulai {minR}R ke atas ({formatIDR(minPrice)}+)
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  </select>
+                </div>
+
+                {/* 2. Isi Diskon */}
+                <div>
+                  <label className="block text-xs font-medium text-[#403652] mb-1.5">
+                    2. Diskon
+                  </label>
+                  <div className="flex items-stretch gap-2">
                     <input
                       type="number"
                       required
@@ -1467,38 +1730,93 @@ export function AdminPage() {
                       max={promoType === 'percent' ? 100 : 10000000}
                       value={promoValue}
                       onChange={(e) => setPromoValue(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono"
+                      placeholder={promoType === 'percent' ? '12' : '2000'}
+                      className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono font-semibold text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
                     />
+                    <div className="grid grid-cols-2 p-1 bg-[#F3EFFA] rounded-xl shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPromoType('percent');
+                          if (Number(promoValue) > 100) setPromoValue('12');
+                        }}
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          promoType === 'percent'
+                            ? 'bg-white text-[#543991] shadow-xs'
+                            : 'text-[#625874]'
+                        }`}
+                      >
+                        %
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPromoType('fixed');
+                          if (Number(promoValue) < 100) setPromoValue('2000');
+                        }}
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          promoType === 'fixed'
+                            ? 'bg-white text-[#543991] shadow-xs'
+                            : 'text-[#625874]'
+                        }`}
+                      >
+                        Rp
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-[#403652] mb-1">
-                      Minimal Order (Rp)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={promoMinOrder}
-                      onChange={(e) => setPromoMinOrder(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono"
-                    />
+                {/* Live Price Result */}
+                <div className="rounded-xl bg-[#FAF9FC] border border-[#E8DFF5] p-4 space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7C5CBF]">
+                    Harga Setelah Diskon
+                  </p>
+                  <div className="space-y-1.5">
+                    {promoPreviewItems.map((item) => (
+                      <div
+                        key={item.robux}
+                        className="flex items-center justify-between text-xs tabular-nums"
+                      >
+                        <span className="font-mono font-semibold text-[#221B30]">
+                          {item.robux} Robux
+                        </span>
+                        <div className="flex items-center gap-2 font-mono">
+                          <span className="text-[#877D99] line-through">
+                            {formatIDR(item.originalPrice)}
+                          </span>
+                          <span className="text-[#625874]">→</span>
+                          <span className="text-sm font-bold text-[#7C5CBF]">
+                            {formatIDR(item.finalPrice)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                  {promoType === 'percent' && (
-                    <div>
-                      <label className="block text-xs font-medium text-[#403652] mb-1">
-                        Maks. Diskon (Rp)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={promoMaxDiscount}
-                        onChange={(e) => setPromoMaxDiscount(e.target.value)}
-                        className="w-full px-3.5 py-2 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono"
-                      />
-                    </div>
-                  )}
+                </div>
+
+                {/* 3. Nama Kode Promo */}
+                <div>
+                  <label className="block text-xs font-medium text-[#403652] mb-1.5">
+                    3. Kode Promo
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={promoCodeInput}
+                      onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
+                      placeholder="Contoh: ARMETT12"
+                      maxLength={24}
+                      className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleGeneratePromoCode}
+                      className="px-3 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-xs font-medium text-[#543991] hover:bg-[#F3EFFA] whitespace-nowrap cursor-pointer"
+                    >
+                      Otomatis
+                    </button>
+                  </div>
                 </div>
 
                 <button
@@ -1511,48 +1829,74 @@ export function AdminPage() {
               </form>
 
               <div className="lg:col-span-7 bg-white border border-[#E8DFF5] rounded-2xl overflow-hidden h-fit">
+                <div className="px-5 py-3.5 border-b border-[#E8DFF5] flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-[#221B30]">
+                    Daftar Kode Promo ({promos.length})
+                  </h3>
+                </div>
+
                 {promos.length === 0 ? (
                   <p className="p-10 text-center text-sm text-[#625874]">
-                    Belum ada kode promo aktif. Buat kode pertama di sebelah kiri.
+                    Belum ada kode promo. Buat kode pertama di sebelah kiri.
                   </p>
                 ) : (
                   <div className="divide-y divide-[#E8DFF5]">
-                    {promos.map((p) => (
-                      <div key={p.id} className="p-5 flex items-center justify-between gap-4">
-                        <div>
-                          <p className="font-mono text-sm font-bold text-[#221B30]">{p.code}</p>
-                          <p className="text-xs text-[#625874] mt-0.5 tabular-nums">
-                            {p.discountType === 'percent'
-                              ? `Diskon ${p.discountValue}%${
-                                  p.maxDiscount > 0 ? ` (maks. ${formatIDR(p.maxDiscount)})` : ''
-                                }`
-                              : `Potongan ${formatIDR(p.discountValue)}`}{' '}
-                            · Min. {formatIDR(p.minOrder)}
-                          </p>
+                    {promos.map((p) => {
+                      const hasTargets = Array.isArray(p.targetRobux) && p.targetRobux.length > 0;
+                      const rate = settings.pricePerRobux || 150;
+                      const targetSummary = hasTargets
+                        ? p.targetRobux!
+                            .slice()
+                            .sort((a, b) => a - b)
+                            .map((r) => {
+                              const orig =
+                                promoCatalogOptions.find((o) => o.robux === r)?.price ?? r * rate;
+                              const disc = calculatePromoDiscount(orig, p);
+                              return `Khusus ${r}R: ${formatIDR(orig)} → ${formatIDR(orig - disc)}`;
+                            })
+                            .join(', ')
+                        : p.minOrder > 0
+                          ? `Minimal order ${formatIDR(p.minOrder)}`
+                          : 'Berlaku untuk semua paket';
+
+                      return (
+                        <div key={p.id} className="p-5 flex items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <p className="font-mono text-sm font-bold text-[#221B30]">{p.code}</p>
+                            <p className="text-xs text-[#625874] mt-0.5 tabular-nums">
+                              {p.discountType === 'percent'
+                                ? `Diskon ${p.discountValue}%${
+                                    p.maxDiscount > 0 ? ` (maks. ${formatIDR(p.maxDiscount)})` : ''
+                                  }`
+                                : `Potongan ${formatIDR(p.discountValue)}`}
+                              {' · '}
+                              <span className="text-[#543991] font-medium">{targetSummary}</span>
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePromo(p)}
+                              className={`text-xs font-medium px-2.5 py-1 rounded-md cursor-pointer ${
+                                p.isActive
+                                  ? 'bg-[#DCFCE7] text-[#166534]'
+                                  : 'bg-[#F3EFFA] text-[#625874]'
+                              }`}
+                            >
+                              {p.isActive ? 'Aktif' : 'Nonaktif'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePromo(p)}
+                              aria-label="Hapus promo"
+                              className="p-1.5 rounded-lg text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleTogglePromo(p)}
-                            className={`text-xs font-medium px-2.5 py-1 rounded-md cursor-pointer ${
-                              p.isActive
-                                ? 'bg-[#DCFCE7] text-[#166534]'
-                                : 'bg-[#F3EFFA] text-[#625874]'
-                            }`}
-                          >
-                            {p.isActive ? 'Aktif' : 'Nonaktif'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeletePromo(p)}
-                            aria-label="Hapus promo"
-                            className="p-1.5 rounded-lg text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1871,7 +2215,7 @@ export function AdminPage() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveOrderUpdate} className="p-6 space-y-4">
+            <form onSubmit={(e) => void handleSaveOrderUpdate(e)} className="p-6 space-y-4">
               <div className="text-sm space-y-1 pb-3 border-b border-[#E8DFF5]">
                 <p>
                   <span className="text-[#625874]">Username:</span>{' '}
@@ -1884,12 +2228,29 @@ export function AdminPage() {
                   </span>
                 </p>
                 <p>
-                  <span className="text-[#625874]">WhatsApp:</span>{' '}
+                  <span className="text-[#625874]">WhatsApp Pembeli:</span>{' '}
                   <span className="font-mono text-xs">
                     {privatePhones[editingOrder.id] || editingOrder.maskedWhatsapp}
                   </span>
                 </p>
               </div>
+
+              {orderEditError && (
+                <div className="rounded-xl bg-[#FEE2E2] border border-[#FECACA] p-3.5 text-xs text-[#991B1B] space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <p className="leading-relaxed">{orderEditError}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingOrder}
+                    onClick={(ev) => void handleSaveOrderUpdate(ev, true)}
+                    className="underline font-semibold text-[#7F1D1D] hover:text-[#450A0A] cursor-pointer"
+                  >
+                    Tetap ubah ke Completed tanpa kirim WA
+                  </button>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-[#403652] mb-1">
@@ -1897,7 +2258,10 @@ export function AdminPage() {
                 </label>
                 <select
                   value={editStatus}
-                  onChange={(e) => setEditStatus(e.target.value as OrderStatus)}
+                  onChange={(e) => {
+                    setEditStatus(e.target.value as OrderStatus);
+                    setOrderEditError(null);
+                  }}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
                 >
                   <option value="Pending">Pending</option>
@@ -1905,6 +2269,12 @@ export function AdminPage() {
                   <option value="Completed">Completed</option>
                   <option value="Cancelled">Cancelled</option>
                 </select>
+                {editStatus === 'Completed' && (
+                  <p className="text-[11px] text-[#625874] mt-1">
+                    Saat disimpan sebagai Completed, pesan selesai akan otomatis dibuka ke WhatsApp
+                    pembeli.
+                  </p>
+                )}
               </div>
 
               <div>

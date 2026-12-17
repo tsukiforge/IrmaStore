@@ -105,7 +105,7 @@ service cloud.firestore {
 
     function isValidPromo(data, promoId) {
       return data.keys().hasAll(['code', 'discountType', 'discountValue', 'minOrder', 'maxDiscount', 'isActive', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['code', 'discountType', 'discountValue', 'minOrder', 'maxDiscount', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'discountType', 'discountValue', 'minOrder', 'maxDiscount', 'targetRobux', 'isActive', 'createdAt', 'updatedAt']) &&
         data.code is string && data.code == promoId &&
         data.code.size() >= 3 && data.code.size() <= 24 &&
         data.code.matches('^[A-Z0-9_\\-]+$') &&
@@ -114,6 +114,7 @@ service cloud.firestore {
         (data.discountType != 'percent' || data.discountValue <= 100) &&
         data.minOrder is number && data.minOrder >= 0 && data.minOrder <= 100000000 &&
         data.maxDiscount is number && data.maxDiscount >= 0 && data.maxDiscount <= 100000000 &&
+        (!('targetRobux' in data) || (data.targetRobux is list && data.targetRobux.size() <= 50)) &&
         data.isActive is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -252,7 +253,12 @@ service cloud.firestore {
           !('promoCode' in incoming()) || incoming().promoCode == '' ||
           (
             exists(/databases/$(database)/documents/promos/$(incoming().promoCode)) &&
-            get(/databases/$(database)/documents/promos/$(incoming().promoCode)).data.isActive == true
+            get(/databases/$(database)/documents/promos/$(incoming().promoCode)).data.isActive == true &&
+            (
+              !('targetRobux' in get(/databases/$(database)/documents/promos/$(incoming().promoCode)).data) ||
+              get(/databases/$(database)/documents/promos/$(incoming().promoCode)).data.targetRobux.size() == 0 ||
+              incoming().robux in get(/databases/$(database)/documents/promos/$(incoming().promoCode)).data.targetRobux
+            )
           )
         ) &&
         (
@@ -359,7 +365,7 @@ service cloud.firestore {
         isValidPromo(incoming(), promoId) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['discountType', 'discountValue', 'minOrder', 'maxDiscount', 'isActive', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['discountType', 'discountValue', 'minOrder', 'maxDiscount', 'targetRobux', 'isActive', 'updatedAt']);
       allow delete: if isValidId(promoId) && isAdmin();
     }
   }

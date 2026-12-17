@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, ExternalLink, Instagram, MessageCircle, ShieldCheck, X } from 'lucide-react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -11,7 +12,10 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  auth,
+  checkIsUserAdmin,
   db,
+  googleProvider,
   requestNotificationPermission,
   showBrowserNotification,
   supportsBrowserNotifications,
@@ -72,12 +76,29 @@ export function StorefrontPage() {
   const [packImgFailed, setPackImgFailed] = useState(false);
 
   const [liveToast, setLiveToast] = useState<AnnouncementRecord | null>(null);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const annInitialLoadedRef = useRef(false);
   const isMalaysiaView = priceFilter === 'malaysia';
 
   const ratePerRobux = settings.pricePerRobux || DEFAULT_PRICE_PER_ROBUX;
   const customRobuxAmount = Math.max(10, Math.min(100000, Math.floor(Number(customRobuxInput) || 0)));
   const customPrice = customRobuxAmount * ratePerRobux;
+
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
+      setAuthUser(currentUser);
+      if (!currentUser) {
+        setIsAdmin(false);
+        return;
+      }
+      const adminOk = await checkIsUserAdmin(currentUser);
+      setIsAdmin(adminOk);
+    });
+    return unsubAuth;
+  }, []);
 
   useEffect(() => {
     const savedOrder = localStorage.getItem('irmastore_last_order');
@@ -190,6 +211,28 @@ export function StorefrontPage() {
     }
   };
 
+  const handleLogin = async () => {
+    setAuthLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const adminOk = await checkIsUserAdmin(cred.user);
+      setIsAdmin(adminOk);
+      if (adminOk) {
+        setStatusNotice('Berhasil masuk sebagai Admin. Tombol Panel Admin kini aktif.');
+        setTimeout(() => setStatusNotice(null), 4000);
+      }
+    } catch {
+      // Ignore popup cancellation cleanly
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+    setIsAdmin(false);
+  };
+
   // Merge live Firestore products with complete 10R-2000R catalog computed from live ratePerRobux
   const catalogProducts = useMemo(() => {
     const byRobux = new Map<number, Product>();
@@ -288,6 +331,11 @@ export function StorefrontPage() {
         notifPermission={notifPerm}
         onEnableNotifications={handleEnableNotifications}
         onMarkAllRead={handleMarkAllRead}
+        isLoggedIn={Boolean(authUser)}
+        isAdmin={isAdmin}
+        authLoading={authLoading}
+        onLogin={() => void handleLogin()}
+        onLogout={() => void handleLogout()}
       />
 
       <main className="flex-1">
@@ -740,12 +788,43 @@ export function StorefrontPage() {
             >
               Instagram
             </a>
-            <Link to="/admin" className="hover:text-[#221B30] transition-colors">
-              Admin
-            </Link>
+            {isAdmin ? (
+              <Link to="/admin" className="font-semibold text-[#7C5CBF] hover:underline">
+                Panel Admin
+              </Link>
+            ) : !authUser ? (
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => void handleLogin()}
+                className="hover:text-[#221B30] transition-colors cursor-pointer"
+              >
+                Masuk
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="hover:text-[#221B30] transition-colors cursor-pointer"
+              >
+                Keluar
+              </button>
+            )}
           </div>
         </div>
       </footer>
+
+      {statusNotice && (
+        <div
+          role="status"
+          className="fixed bottom-5 left-5 z-50 bg-[#221B30] text-white text-xs sm:text-sm px-4 py-3 rounded-xl shadow-lg flex items-center gap-3"
+        >
+          <span>{statusNotice}</span>
+          <Link to="/admin" className="underline font-semibold text-[#D6C4F7] whitespace-nowrap">
+            Buka Admin
+          </Link>
+        </div>
+      )}
 
       {liveToast && (
         <div

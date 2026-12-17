@@ -44,6 +44,15 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Panel Admin',
+              short_name: 'Admin',
+              description: 'Buka dashboard admin IrmaStore',
+              url: '/admin',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

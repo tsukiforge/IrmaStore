@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getAuth, GoogleAuthProvider, User } from 'firebase/auth';
+import { doc, getDoc, getDocFromServer, getFirestore } from 'firebase/firestore';
 
 interface LocalFirebaseConfig {
   projectId?: string;
@@ -43,6 +43,26 @@ export const db = firebaseConfig.firestoreDatabaseId
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export { app, firebaseConfig };
+
+export const BOOTSTRAPPED_ADMIN_EMAILS = ['faizinu61@gmail.com', 'rtxalham@gmail.com'];
+
+export async function checkIsUserAdmin(currentUser: User | null): Promise<boolean> {
+  if (!currentUser) return false;
+  if (
+    currentUser.emailVerified &&
+    currentUser.email &&
+    BOOTSTRAPPED_ADMIN_EMAILS.includes(currentUser.email.toLowerCase())
+  ) {
+    return true;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'admins', currentUser.uid));
+    if (!snap.exists()) return false;
+    return String(snap.data()?.role || '').toLowerCase() === 'admin';
+  } catch {
+    return false;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -127,32 +147,65 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
 }
 
+let sharedAudioCtx: AudioContext | null = null;
+
 export function playOrderAlertSound(): void {
   if (typeof window === 'undefined') return;
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(660, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.36);
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      void sharedAudioCtx.resume();
+    }
+    const now = sharedAudioCtx.currentTime;
+    const notes = [660, 880, 1046];
+    notes.forEach((freq, idx) => {
+      if (!sharedAudioCtx) return;
+      const osc = sharedAudioCtx.createOscillator();
+      const gain = sharedAudioCtx.createGain();
+      const start = now + idx * 0.11;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.09, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(sharedAudioCtx.destination);
+      osc.start(start);
+      osc.stop(start + 0.23);
+    });
   } catch {
     // Ignore audio context autoplay restrictions until user interacts
+  }
+}
+
+async function getActiveServiceWorkerRegistration(
+  timeoutMs = 1200
+): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  try {
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing) return existing;
+    const reg = await Promise.race<ServiceWorkerRegistration | null>([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+    ]);
+    return reg;
+  } catch {
+    return null;
   }
 }
 
 export async function showBrowserNotification(
   title: string,
   body: string,
-  options?: { url?: string; playSound?: boolean }
+  options?: { url?: string; playSound?: boolean; requireInteraction?: boolean }
 ): Promise<boolean> {
   if (options?.playSound) {
     playOrderAlertSound();
@@ -165,19 +218,20 @@ export async function showBrowserNotification(
     body,
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
-    tag: `irmastore-${Date.now()}`,
-    vibrate: [180, 80, 180],
+    tag: `armetstore-${Date.now()}`,
+    renotify: true,
+    requireInteraction: Boolean(options?.requireInteraction),
+    vibrate: [200, 90, 200],
     data: { url: options?.url || '/admin' },
-  };
+  } as NotificationOptions & { vibrate?: number[]; data?: { url: string }; renotify?: boolean };
 
-  // Prefer Service Worker notification so alerts appear reliably on mobile Android PWAs
+  // Prefer Service Worker notification so alerts appear reliably on mobile Android PWAs,
+  // but never hang if serviceWorker.ready is unavailable.
   try {
-    if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.ready;
-      if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, notifOptions);
-        return true;
-      }
+    const reg = await getActiveServiceWorkerRegistration();
+    if (reg && typeof reg.showNotification === 'function') {
+      await reg.showNotification(title, notifOptions);
+      return true;
     }
   } catch {
     // Fall back to standard Notification constructor

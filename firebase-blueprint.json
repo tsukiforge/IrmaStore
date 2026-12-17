@@ -284,6 +284,49 @@
         "operatingHours",
         "updatedAt"
       ]
+    },
+    "Promo": {
+      "title": "Promo",
+      "description": "Store promo code with optional Robux tier targeting.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "discountType": {
+          "type": "string",
+          "enum": ["percent", "fixed"]
+        },
+        "discountValue": {
+          "type": "number"
+        },
+        "minOrder": {
+          "type": "number"
+        },
+        "maxDiscount": {
+          "type": "number"
+        },
+        "targetRobux": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "Optional list of Robux package amounts this promo applies to."
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "discountType", "discountValue", "minOrder", "maxDiscount", "isActive", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -314,6 +357,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSettings" },
       "description": "Store settings singleton (/settings/store)."
+    },
+    "/promos/{promoId}": {
+      "schema": { "$ref": "#/entities/Promo" },
+      "description": "Promo codes keyed by uppercase code."
     }
   }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Menu, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Bell, LogIn, LogOut, Menu, ShieldCheck, X } from 'lucide-react';
 import { AnnouncementRecord } from '../types/store';
 import { formatTimestamp } from '../utils/format';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -11,6 +12,11 @@ interface NavbarProps {
   notifPermission: string;
   onEnableNotifications: () => void;
   onMarkAllRead: () => void;
+  isLoggedIn: boolean;
+  isAdmin: boolean;
+  authLoading: boolean;
+  onLogin: () => void;
+  onLogout: () => void;
 }
 
 export function Navbar({
@@ -20,6 +26,11 @@ export function Navbar({
   notifPermission,
   onEnableNotifications,
   onMarkAllRead,
+  isLoggedIn,
+  isAdmin,
+  authLoading,
+  onLogin,
+  onLogout,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
@@ -153,6 +164,31 @@ export function Navbar({
             <PWAInstallButton label="Download App" variant="subtle" />
           </div>
 
+          {isAdmin ? (
+            <Link
+              to="/admin"
+              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-lg bg-[#EDE7F8] text-[#543991] text-xs sm:text-sm font-semibold hover:bg-[#E0D4F5] transition-colors whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span className="hidden sm:inline">Panel Admin</span>
+              <span className="sm:hidden">Admin</span>
+            </Link>
+          ) : !isLoggedIn ? (
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={onLogin}
+              aria-label="Masuk akun"
+              title="Masuk dengan Google"
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-[#E8DFF5] bg-white text-[#403652] text-xs sm:text-sm font-medium hover:bg-[#F3EFFA] hover:text-[#221B30] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogIn className="w-4 h-4 text-[#7C5CBF]" />
+              <span className="hidden sm:inline">
+                {authLoading ? 'Masuk...' : 'Masuk'}
+              </span>
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={onOpenTracker}
@@ -186,6 +222,16 @@ export function Navbar({
             </a>
           ))}
           <div className="pt-2 space-y-2">
+            {isAdmin && (
+              <Link
+                to="/admin"
+                onClick={() => setMobileOpen(false)}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#EDE7F8] text-[#543991] text-sm font-semibold hover:bg-[#E0D4F5] transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                Buka Panel Admin
+              </Link>
+            )}
             <PWAInstallButton label="Download Aplikasi" variant="subtle" className="w-full py-2.5" />
             <button
               type="button"
@@ -197,6 +243,32 @@ export function Navbar({
             >
               Cek Pesanan
             </button>
+            {!isLoggedIn ? (
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => {
+                  setMobileOpen(false);
+                  onLogin();
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-medium text-[#403652] hover:bg-[#F3EFFA] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <LogIn className="w-4 h-4 text-[#7C5CBF]" />
+                {authLoading ? 'Menghubungkan...' : 'Masuk'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onLogout();
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-[#625874] hover:text-[#221B30] cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Keluar akun
+              </button>
+            )}
           </div>
         </div>
       )}

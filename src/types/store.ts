@@ -26,6 +26,7 @@ export interface PromoRecord {
   discountValue: number;
   minOrder: number;
   maxDiscount: number;
+  targetRobux?: number[];
   isActive: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;

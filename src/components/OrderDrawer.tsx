@@ -173,6 +173,16 @@ export function OrderDrawer({
         setPromoError('Kode promo sudah tidak aktif.');
         return;
       }
+      if (Array.isArray(data.targetRobux) && data.targetRobux.length > 0 && !data.targetRobux.includes(product.robux)) {
+        setAppliedPromo(null);
+        const listLabel = data.targetRobux
+          .slice()
+          .sort((a, b) => a - b)
+          .map((r) => `${r}R`)
+          .join(', ');
+        setPromoError(`Kode promo ini khusus untuk paket ${listLabel}.`);
+        return;
+      }
       if (product.price < data.minOrder) {
         setAppliedPromo(null);
         setPromoError(`Minimal pembelian ${formatIDR(data.minOrder)} untuk kode ini.`);

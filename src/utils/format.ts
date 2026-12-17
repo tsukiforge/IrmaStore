@@ -112,6 +112,30 @@ export function buildOrderWhatsAppUrl(params: {
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
 }
 
+export function validateCustomerWhatsappForDelivery(rawPhone?: string | null): {
+  valid: boolean;
+  waDigits: string;
+  error?: string;
+} {
+  const trimmed = (rawPhone || '').trim();
+  if (!trimmed || trimmed.includes('*')) {
+    return {
+      valid: false,
+      waDigits: '',
+      error: 'Nomor WhatsApp pembeli tidak terdaftar di sistem.',
+    };
+  }
+  const waDigits = formatWhatsappForUrl(trimmed);
+  if (!/^[1-9]\d{8,14}$/.test(waDigits)) {
+    return {
+      valid: false,
+      waDigits: '',
+      error: `Nomor WhatsApp pembeli ("${trimmed}") tidak valid untuk dikirim.`,
+    };
+  }
+  return { valid: true, waDigits };
+}
+
 export function buildAdminFollowUpUrl(params: {
   customerPhone: string;
   orderId: string;
@@ -119,17 +143,34 @@ export function buildAdminFollowUpUrl(params: {
   robux: number;
   price: number;
   status: string;
+  adminNote?: string;
 }): string {
   const cleanPhone = formatWhatsappForUrl(params.customerPhone);
   const cleanUsername = params.username.trim().replace(/^@/, '');
   const formattedRobux = Math.round(params.robux).toLocaleString('id-ID');
+  const noteLine = params.adminNote?.trim() ? `\nCatatan    : ${params.adminNote.trim()}` : '';
+
+  if (params.status === 'Completed' || params.status === 'Selesai') {
+    const msg = `Halo kak, pesanan Robux Anda di *ArmetStore* sudah *SELESAI*!
+────────────────────
+Order ID   : \`${params.orderId}\`
+Username   : @${cleanUsername}
+Paket      : ${formattedRobux} Robux
+Total      : ${formatIDR(params.price)}
+Status     : *Completed (Selesai)*${noteLine}
+────────────────────
+
+Silakan cek saldo Robux di akun Roblox Anda. Terima kasih sudah order di *ArmetStore*!`;
+    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
+  }
+
   const msg = `Halo kak, berikut pembaruan pesanan Anda di *ArmetStore*:
 ────────────────────
 Order ID   : \`${params.orderId}\`
 Username   : @${cleanUsername}
 Paket      : ${formattedRobux} Robux
 Total      : ${formatIDR(params.price)}
-Status     : *${params.status}*
+Status     : *${params.status}*${noteLine}
 ────────────────────
 
 Ada yang dapat kami bantu terkait pembayaran atau proses pengiriman?
