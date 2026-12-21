@@ -173,9 +173,10 @@ test('payment status transitions are idempotent and flag late settlement on Canc
   });
 });
 
-test('admin status transition matrix blocks Pending -> Completed directly', () => {
-  assert.equal(ALLOWED_ADMIN_ORDER_TRANSITIONS.Pending.includes('Completed'), false);
-  assert.equal(ALLOWED_ADMIN_ORDER_TRANSITIONS.Pending.includes('Paid'), false);
+test('admin status transition matrix allows manual fulfillment from Pending', () => {
+  assert.equal(ALLOWED_ADMIN_ORDER_TRANSITIONS.Pending.includes('Paid'), true);
+  assert.equal(ALLOWED_ADMIN_ORDER_TRANSITIONS.Pending.includes('Processing'), true);
+  assert.equal(ALLOWED_ADMIN_ORDER_TRANSITIONS.Pending.includes('Completed'), true);
   assert.equal(ALLOWED_ADMIN_ORDER_TRANSITIONS.Pending.includes('Cancelled'), true);
   assert.equal(ALLOWED_ADMIN_ORDER_TRANSITIONS.Paid.includes('Processing'), true);
   assert.equal(ALLOWED_ADMIN_ORDER_TRANSITIONS.Processing.includes('Completed'), true);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, ExternalLink, Instagram, MessageCircle, ShieldCheck, X } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
@@ -25,14 +25,11 @@ import {
   DEFAULT_PRICE_PER_ROBUX,
   DEFAULT_STORE_SETTINGS,
   Product,
-  BRAND_NAME,
   ROBUX_TIERS,
   StoreSettings,
 } from '../types/store';
 import { formatIDR, formatMYR, formatWhatsappForUrl } from '../utils/format';
 import { Navbar } from '../components/Navbar';
-import { OrderDrawer } from '../components/OrderDrawer';
-import { OrderTrackerModal } from '../components/OrderTrackerModal';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 
 const HERO_IMAGE = '/src/assets/images/hero_irmastore_1797229170814.jpg';
@@ -65,11 +62,11 @@ export function StorefrontPage() {
     supportsBrowserNotifications() ? Notification.permission : 'unsupported'
   );
 
+  const navigate = useNavigate();
+
   // Custom Robux calculator state
   const [customRobuxInput, setCustomRobuxInput] = useState('100');
 
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [trackerOpen, setTrackerOpen] = useState(false);
   const [lastOrderId, setLastOrderId] = useState('');
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -279,22 +276,18 @@ export function StorefrontPage() {
     });
   }, [catalogProducts, priceFilter]);
 
-  const handleOrderCreated = (orderId: string) => {
-    setLastOrderId(orderId);
-    localStorage.setItem('irmastore_last_order', orderId);
+  const handleOpenTracker = () => {
+    const savedOrder = lastOrderId || localStorage.getItem('irmastore_last_order') || '';
+    if (savedOrder) {
+      navigate(`/pesanan/${encodeURIComponent(savedOrder)}`);
+    } else {
+      navigate('/pesanan');
+    }
   };
 
   const handleOrderCustomRobux = () => {
     if (customRobuxAmount < 10) return;
-    setSelectedProduct({
-      id: 'custom-robux',
-      name: `${customRobuxAmount.toLocaleString('id-ID')} Robux (Custom)`,
-      robux: customRobuxAmount,
-      price: customPrice,
-      description: `Nominal custom via Username dengan tarif ${formatIDR(ratePerRobux)}/Robux.`,
-      isActive: true,
-      sortOrder: 0,
-    });
+    navigate(`/order/custom?robux=${customRobuxAmount}`);
   };
 
   const midmanLines = settings.midmanFeeInfo
@@ -326,7 +319,7 @@ export function StorefrontPage() {
       )}
 
       <Navbar
-        onOpenTracker={() => setTrackerOpen(true)}
+        onOpenTracker={handleOpenTracker}
         announcements={announcements}
         unreadCount={unreadCount}
         notifPermission={notifPerm}
@@ -573,13 +566,16 @@ export function StorefrontPage() {
                         ? `(${formatIDR(product.price)})`
                         : `≈ ${formatMYR(product.price)}`}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedProduct(product)}
-                      className="mt-4 w-full py-2 px-3 rounded-lg bg-[#F3EFFA] text-[#543991] text-xs font-semibold hover:bg-[#7C5CBF] hover:text-white transition-colors cursor-pointer"
+                    <Link
+                      to={
+                        product.id === 'custom-robux'
+                          ? `/order/custom?robux=${product.robux}`
+                          : `/order/${encodeURIComponent(product.id)}`
+                      }
+                      className="mt-4 w-full text-center py-2 px-3 rounded-lg bg-[#F3EFFA] text-[#543991] text-xs font-semibold hover:bg-[#7C5CBF] hover:text-white transition-colors"
                     >
                       Pesan
-                    </button>
+                    </Link>
                   </div>
                 </article>
               ))}
@@ -768,7 +764,7 @@ export function StorefrontPage() {
           <div className="flex items-center gap-6">
             <button
               type="button"
-              onClick={() => setTrackerOpen(true)}
+              onClick={handleOpenTracker}
               className="hover:text-[#221B30] transition-colors cursor-pointer"
             >
               Cek Pesanan
@@ -851,27 +847,6 @@ export function StorefrontPage() {
           </button>
         </div>
       )}
-
-      <OrderDrawer
-        product={selectedProduct}
-        storeIsOpen={settings.isOpen}
-        adminWhatsapp={settings.whatsappNumber}
-        storeName={settings.storeName || BRAND_NAME}
-        openHour={settings.openHour ?? 7}
-        closeHour={settings.closeHour ?? 22}
-        onClose={() => setSelectedProduct(null)}
-        onOrderCreated={handleOrderCreated}
-      />
-
-      <OrderTrackerModal
-        open={trackerOpen}
-        initialOrderId={lastOrderId}
-        adminWhatsapp={settings.whatsappNumber}
-        storeName={settings.storeName || BRAND_NAME}
-        openHour={settings.openHour ?? 7}
-        closeHour={settings.closeHour ?? 22}
-        onClose={() => setTrackerOpen(false)}
-      />
     </div>
   );
 }

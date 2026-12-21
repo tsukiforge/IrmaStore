@@ -105,8 +105,8 @@ export const BRAND_NAME = 'ArmetStore';
 export const DEFAULT_PRICE_PER_ROBUX = 150;
 
 export const ALLOWED_ADMIN_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
-  Pending: ['Pending', 'Cancelled'],
-  Paid: ['Paid', 'Processing', 'Cancelled'],
+  Pending: ['Pending', 'Paid', 'Processing', 'Completed', 'Cancelled'],
+  Paid: ['Paid', 'Processing', 'Completed', 'Cancelled'],
   Processing: ['Processing', 'Completed', 'Cancelled'],
   Completed: ['Completed'],
   Cancelled: ['Cancelled'],

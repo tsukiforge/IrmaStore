@@ -2513,8 +2513,8 @@ export function AdminPage() {
                 </select>
                 {editingOrder.status === 'Pending' && (
                   <p className="text-[11px] text-[#92400E] mt-1">
-                    Status Pending tidak bisa langsung diubah ke Completed. Tunggu pembayaran QRIS
-                    terverifikasi otomatis ke Paid, atau batalkan jika diperlukan.
+                    Pastikan pembayaran sudah benar-benar masuk dan Order ID cocok sebelum mengubah
+                    status ke Paid, Processing, atau Completed.
                   </p>
                 )}
                 {editStatus === 'Completed' && (
