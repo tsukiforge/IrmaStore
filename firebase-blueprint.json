@@ -121,6 +121,13 @@
           "type": "string",
           "maxLength": 300
         },
+        "needsReview": {
+          "type": "boolean"
+        },
+        "reviewReason": {
+          "type": "string",
+          "maxLength": 300
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -193,7 +200,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["new_order", "paid", "processing", "completed", "cancelled", "announcement"]
+          "enum": ["new_order", "paid", "review_required", "processing", "completed", "cancelled", "announcement"]
         },
         "isRead": {
           "type": "boolean"

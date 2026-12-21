@@ -1,4 +1,4 @@
-import { handlePaymentWebhook } from '../_lib/paymentService';
+import { handlePaymentWebhook } from '../_lib/paymentService.js';
 
 interface ReqLike {
   method?: string;

@@ -3,6 +3,7 @@ export type OrderStatus = 'Pending' | 'Paid' | 'Processing' | 'Completed' | 'Can
 export type NotificationType =
   | 'new_order'
   | 'paid'
+  | 'review_required'
   | 'processing'
   | 'completed'
   | 'cancelled'
@@ -53,6 +54,8 @@ export interface OrderRecord {
   qrImageUrl?: string | null;
   paymentExpiryAt?: string | null;
   paymentStatusRaw?: string;
+  needsReview?: boolean;
+  reviewReason?: string;
   paidAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;

@@ -90,6 +90,7 @@ service cloud.firestore {
           'robloxUsername', 'maskedWhatsapp', 'status', 'adminNote',
           'paymentMethod', 'paymentGateway', 'paymentTransactionId',
           'qrString', 'qrImageUrl', 'paymentExpiryAt', 'paymentStatusRaw', 'paidAt',
+          'needsReview', 'reviewReason',
           'createdAt', 'updatedAt'
         ]) &&
         data.orderId is string && data.orderId == docId &&
@@ -102,6 +103,8 @@ service cloud.firestore {
         data.price is number && data.price >= 0 && data.price <= 100000000 &&
         (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 24)) &&
         (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 100000000)) &&
+        (!('needsReview' in data) || data.needsReview is bool) &&
+        (!('reviewReason' in data) || (data.reviewReason is string && data.reviewReason.size() <= 300)) &&
         data.robloxUsername is string &&
         data.robloxUsername.size() >= 3 && data.robloxUsername.size() <= 20 &&
         data.robloxUsername.matches('^[a-zA-Z0-9_]+$') &&
@@ -147,7 +150,7 @@ service cloud.firestore {
         data.orderId is string && data.orderId.size() <= 32 &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
         data.message is string && data.message.size() >= 2 && data.message.size() <= 300 &&
-        data.type in ['new_order', 'paid', 'processing', 'completed', 'cancelled', 'announcement'] &&
+        data.type in ['new_order', 'paid', 'review_required', 'processing', 'completed', 'cancelled', 'announcement'] &&
         data.isRead is bool &&
         data.createdAt is timestamp;
     }
@@ -307,7 +310,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         isAllowedAdminOrderTransition(existing().status, incoming().status) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'needsReview', 'reviewReason', 'updatedAt']);
       allow delete: if isValidId(orderId) && isAdmin();
     }
 

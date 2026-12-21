@@ -110,10 +110,11 @@ export function AdminPage() {
 
   // Order filters & editing modal
   const [orderSearch, setOrderSearch] = useState('');
-  const [orderStatusFilter, setOrderStatusFilter] = useState<'ALL' | OrderStatus>('ALL');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'ALL' | 'REVIEW' | OrderStatus>('ALL');
   const [editingOrder, setEditingOrder] = useState<OrderRecord | null>(null);
   const [editStatus, setEditStatus] = useState<OrderStatus>('Pending');
   const [editAdminNote, setEditAdminNote] = useState('');
+  const [resolveReview, setResolveReview] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
   const [orderEditError, setOrderEditError] = useState<string | null>(null);
   const [completedWaTarget, setCompletedWaTarget] = useState<{
@@ -162,6 +163,7 @@ export function AdminPage() {
   const initialOrdersLoadedRef = useRef(false);
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
   const knownOrderStatusRef = useRef<Map<string, OrderStatus>>(new Map());
+  const knownReviewIdsRef = useRef<Set<string>>(new Set());
 
   const notifyToast = (message: string, variant: 'success' | 'error' = 'success') => {
     setToast({ message, variant });
@@ -279,8 +281,12 @@ export function AdminPage() {
         if (!initialOrdersLoadedRef.current) {
           knownOrderIdsRef.current = new Set(list.map((o) => o.id));
           knownOrderStatusRef.current = new Map(list.map((o) => [o.id, o.status]));
+          knownReviewIdsRef.current = new Set(list.filter((o) => o.needsReview).map((o) => o.id));
           initialOrdersLoadedRef.current = true;
         } else {
+          const newlyFlaggedReview = list.filter(
+            (o) => o.needsReview && !knownReviewIdsRef.current.has(o.id)
+          );
           const newlyPaid = list.filter(
             (o) => o.status === 'Paid' && knownOrderStatusRef.current.get(o.id) !== 'Paid'
           );
@@ -288,8 +294,19 @@ export function AdminPage() {
           list.forEach((o) => {
             knownOrderIdsRef.current.add(o.id);
             knownOrderStatusRef.current.set(o.id, o.status);
+            if (o.needsReview) knownReviewIdsRef.current.add(o.id);
+            else knownReviewIdsRef.current.delete(o.id);
           });
-          if (newlyPaid.length > 0) {
+          if (newlyFlaggedReview.length > 0) {
+            const revOrder = newlyFlaggedReview[0];
+            setLatestOrderAlert(revOrder);
+            void showBrowserNotification(
+              `PERLU REVIEW MANUAL — ${revOrder.orderId}`,
+              `Pembayaran masuk setelah order Cancelled (@${revOrder.robloxUsername}, ${formatIDR(revOrder.price)}).`,
+              { url: '/admin', playSound: true, requireInteraction: true }
+            );
+            notifyToast(`Perlu review manual: ${revOrder.orderId} (settlement setelah Cancelled)`, 'error');
+          } else if (newlyPaid.length > 0) {
             const paidOrder = newlyPaid[0];
             setLatestOrderAlert(paidOrder);
             void showBrowserNotification(
@@ -434,6 +451,7 @@ export function AdminPage() {
       processing: orders.filter((o) => o.status === 'Processing').length,
       completed: orders.filter((o) => o.status === 'Completed').length,
       cancelled: orders.filter((o) => o.status === 'Cancelled').length,
+      needsReview: orders.filter((o) => o.needsReview === true).length,
     };
   }, [orders]);
 
@@ -441,7 +459,7 @@ export function AdminPage() {
     if (!isAdminVerified) return;
     const prevTitle = document.title;
     const displayBrand = settings.storeName || BRAND_NAME;
-    const attentionCount = stats.paid + stats.pending;
+    const attentionCount = stats.needsReview + stats.paid + stats.pending;
     document.title =
       attentionCount > 0
         ? `(${attentionCount}) Pesanan Aktif — ${displayBrand} Admin`
@@ -449,7 +467,7 @@ export function AdminPage() {
     return () => {
       document.title = prevTitle;
     };
-  }, [isAdminVerified, stats.paid, stats.pending, settings.storeName]);
+  }, [isAdminVerified, stats.needsReview, stats.paid, stats.pending, settings.storeName]);
 
   const unreadNotifCount = useMemo(
     () => notifications.filter((n) => !n.isRead).length,
@@ -459,7 +477,12 @@ export function AdminPage() {
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     return orders.filter((o) => {
-      const matchStatus = orderStatusFilter === 'ALL' || o.status === orderStatusFilter;
+      const matchStatus =
+        orderStatusFilter === 'ALL'
+          ? true
+          : orderStatusFilter === 'REVIEW'
+            ? o.needsReview === true
+            : o.status === orderStatusFilter;
       const matchSearch =
         !q ||
         o.orderId.toLowerCase().includes(q) ||
@@ -580,6 +603,7 @@ export function AdminPage() {
     setEditingOrder(order);
     setEditStatus(order.status);
     setEditAdminNote(order.adminNote || '');
+    setResolveReview(false);
     setOrderEditError(null);
   };
 
@@ -635,11 +659,17 @@ export function AdminPage() {
         });
       }
 
-      await updateDoc(doc(db, 'orders', editingOrder.id), {
+      const updatePayload: Record<string, unknown> = {
         status: editStatus,
         adminNote: editAdminNote.trim().slice(0, 300),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (editingOrder.needsReview && resolveReview) {
+        updatePayload.needsReview = false;
+        updatePayload.reviewReason = '';
+      }
+
+      await updateDoc(doc(db, 'orders', editingOrder.id), updatePayload);
 
       const updatedOrder = editingOrder;
       setEditingOrder(null);
@@ -1211,19 +1241,52 @@ export function AdminPage() {
         </header>
 
         <div className="p-6 max-w-6xl space-y-6">
+          {stats.needsReview > 0 && (
+            <div className="bg-[#FEE2E2] border border-[#FECACA] rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-[#991B1B] shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-bold text-[#7F1D1D]">
+                    {stats.needsReview} pesanan perlu review manual
+                  </p>
+                  <p className="text-xs text-[#991B1B] mt-0.5">
+                    Ada pembayaran QRIS (settlement) yang masuk setelah order berstatus Cancelled.
+                    Tinjau untuk kirim Robux manual atau proses refund.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('orders');
+                  setOrderStatusFilter('REVIEW');
+                }}
+                className="px-4 py-2 rounded-xl bg-[#991B1B] text-white text-xs font-semibold hover:bg-[#7F1D1D] shrink-0 cursor-pointer"
+              >
+                Lihat Pesanan Review
+              </button>
+            </div>
+          )}
+
           {latestOrderAlert && (
             <div className="bg-[#EDE7F8] border border-[#CBB8EE] rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
                 <Bell className="w-5 h-5 text-[#543991] shrink-0 mt-0.5" />
                 <div>
                   <p className="text-sm font-bold text-[#221B30]">
-                    {latestOrderAlert.status === 'Paid'
-                      ? `Pembayaran Diterima (PAID): ${latestOrderAlert.orderId}`
-                      : `Pesanan Baru Masuk: ${latestOrderAlert.orderId}`}
+                    {latestOrderAlert.needsReview
+                      ? `PERLU REVIEW: ${latestOrderAlert.orderId}`
+                      : latestOrderAlert.status === 'Paid'
+                        ? `Pembayaran Diterima (PAID): ${latestOrderAlert.orderId}`
+                        : `Pesanan Baru Masuk: ${latestOrderAlert.orderId}`}
                   </p>
                   <p className="text-xs text-[#403652] mt-0.5">
                     @{latestOrderAlert.robloxUsername}{' '}
-                    {latestOrderAlert.status === 'Paid' ? 'telah melunasi' : 'memesan'}{' '}
+                    {latestOrderAlert.needsReview
+                      ? 'membayar setelah status Cancelled —'
+                      : latestOrderAlert.status === 'Paid'
+                        ? 'telah melunasi'
+                        : 'memesan'}{' '}
                     {latestOrderAlert.robux} Robux ({formatIDR(latestOrderAlert.price)})
                   </p>
                 </div>
@@ -1422,13 +1485,20 @@ export function AdminPage() {
                               {formatIDR(o.price)}
                             </td>
                             <td className="px-6 py-3">
-                              <span
-                                className={`inline-block text-xs font-medium px-2 py-0.5 rounded-md ${getStatusStyle(
-                                  o.status
-                                )}`}
-                              >
-                                {o.status}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`inline-block text-xs font-medium px-2 py-0.5 rounded-md ${getStatusStyle(
+                                    o.status
+                                  )}`}
+                                >
+                                  {o.status}
+                                </span>
+                                {o.needsReview && (
+                                  <span className="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#FEE2E2] text-[#991B1B] border border-[#FECACA]">
+                                    PERLU REVIEW
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-6 py-3 text-right">
                               <button
@@ -1465,7 +1535,7 @@ export function AdminPage() {
                 </div>
 
                 <div className="flex items-center gap-1 p-1 bg-[#F3EFFA] rounded-lg overflow-x-auto">
-                  {(['ALL', 'Pending', 'Paid', 'Processing', 'Completed', 'Cancelled'] as const).map(
+                  {(['ALL', 'REVIEW', 'Pending', 'Paid', 'Processing', 'Completed', 'Cancelled'] as const).map(
                     (st) => (
                       <button
                         key={st}
@@ -1473,11 +1543,19 @@ export function AdminPage() {
                         onClick={() => setOrderStatusFilter(st)}
                         className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           orderStatusFilter === st
-                            ? 'bg-white text-[#221B30] shadow-xs'
-                            : 'text-[#625874] hover:text-[#221B30]'
+                            ? st === 'REVIEW'
+                              ? 'bg-[#FEE2E2] text-[#991B1B] shadow-xs'
+                              : 'bg-white text-[#221B30] shadow-xs'
+                            : st === 'REVIEW' && stats.needsReview > 0
+                              ? 'text-[#991B1B] font-semibold'
+                              : 'text-[#625874] hover:text-[#221B30]'
                         }`}
                       >
-                        {st === 'ALL' ? 'Semua' : st}
+                        {st === 'ALL'
+                          ? 'Semua'
+                          : st === 'REVIEW'
+                            ? `Perlu Review (${stats.needsReview})`
+                            : st}
                       </button>
                     )
                   )}
@@ -1527,13 +1605,20 @@ export function AdminPage() {
                                 {formatIDR(o.price)}
                               </td>
                               <td className="px-5 py-3">
-                                <span
-                                  className={`inline-block text-xs font-medium px-2 py-0.5 rounded-md ${getStatusStyle(
-                                    o.status
-                                  )}`}
-                                >
-                                  {o.status}
-                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-block text-xs font-medium px-2 py-0.5 rounded-md ${getStatusStyle(
+                                      o.status
+                                    )}`}
+                                  >
+                                    {o.status}
+                                  </span>
+                                  {o.needsReview && (
+                                    <span className="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#FEE2E2] text-[#991B1B] border border-[#FECACA]">
+                                      PERLU REVIEW
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="px-5 py-3 text-right whitespace-nowrap space-x-3">
                                 {validateCustomerWhatsappForDelivery(realPhone).valid ? (
@@ -2344,6 +2429,30 @@ export function AdminPage() {
                   </span>
                 </p>
               </div>
+
+              {editingOrder.needsReview && (
+                <div className="rounded-xl bg-[#FEE2E2] border border-[#FECACA] p-3.5 text-xs text-[#991B1B] space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Perlu Review Manual (Settlement Setelah Cancelled)</p>
+                      <p className="mt-0.5 leading-relaxed">
+                        {editingOrder.reviewReason ||
+                          'Pembayaran QRIS masuk setelah pesanan dibatalkan. Verifikasi mutasi Midtrans lalu kirim Robux manual atau proses refund.'}
+                      </p>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 font-medium text-[#7F1D1D] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={resolveReview}
+                      onChange={(e) => setResolveReview(e.target.checked)}
+                      className="accent-[#991B1B]"
+                    />
+                    <span>Tandai review selesai (hapus label Perlu Review)</span>
+                  </label>
+                </div>
+              )}
 
               {orderEditError && (
                 <div className="rounded-xl bg-[#FEE2E2] border border-[#FECACA] p-3.5 text-xs text-[#991B1B] space-y-2">

@@ -1,13 +1,13 @@
 import crypto from 'crypto';
 import {
-  GatewayStatusResult,
-  NormalizedWebhookEvent,
+  type GatewayStatusResult,
+  type NormalizedWebhookEvent,
   PaymentConfigError,
-  PaymentGatewayAdapter,
+  type PaymentGatewayAdapter,
   PaymentGatewayError,
-  QrisChargeInput,
-  QrisChargeResult,
-} from './types';
+  type QrisChargeInput,
+  type QrisChargeResult,
+} from './types.js';
 
 function formatMidtransOrderTimeWib(date: Date = new Date()): string {
   const formatter = new Intl.DateTimeFormat('en-GB', {

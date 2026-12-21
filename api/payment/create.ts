@@ -1,5 +1,5 @@
-import { handleCreatePayment } from '../_lib/paymentService';
-import { extractClientIp } from '../_lib/robloxLookup';
+import { handleCreatePayment } from '../_lib/paymentService.js';
+import { extractClientIp } from '../_lib/robloxLookup.js';
 
 interface ReqLike {
   method?: string;

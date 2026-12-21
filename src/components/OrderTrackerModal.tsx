@@ -45,6 +45,7 @@ export function OrderTrackerModal({
   const [loading, setLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [remainingMs, setRemainingMs] = useState<number>(0);
   const [checkingPayment, setCheckingPayment] = useState(false);
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
   const [notifPerm, setNotifPerm] = useState<string>(
@@ -125,7 +126,39 @@ export function OrderTrackerModal({
     };
   }, [order?.status, order?.qrString]);
 
+  useEffect(() => {
+    if (!order || order.status !== 'Pending' || !order.paymentExpiryAt) {
+      setRemainingMs(0);
+      return;
+    }
+    const expiryMs = new Date(order.paymentExpiryAt).getTime();
+    if (!Number.isFinite(expiryMs)) {
+      setRemainingMs(0);
+      return;
+    }
+    const tick = () => {
+      setRemainingMs(Math.max(0, expiryMs - Date.now()));
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [order?.status, order?.paymentExpiryAt]);
+
   if (!open) return null;
+
+  const formatCountdown = (ms: number) => {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const hasExpiryTimestamp = Boolean(
+    order?.paymentExpiryAt && Number.isFinite(new Date(order.paymentExpiryAt).getTime())
+  );
+  const isQrExpired = Boolean(
+    order && order.status === 'Pending' && hasExpiryTimestamp && remainingMs <= 0
+  );
 
   const scheduleNotice = getOperationalScheduleNotice(new Date(), { openHour, closeHour });
 
@@ -292,26 +325,56 @@ export function OrderTrackerModal({
                 </p>
               </div>
 
-              {/* Show QR & re-check button if order is still Pending QRIS */}
+              {/* Show QR & live countdown if order is Pending QRIS */}
               {order.status === 'Pending' && (order.qrString || order.qrImageUrl) && (
                 <div className="rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] p-4 flex flex-col items-center text-center space-y-2.5">
-                  <p className="text-xs font-medium text-[#221B30]">
-                    Selesaikan pembayaran QRIS
-                  </p>
-                  {qrDataUrl ? (
-                    <img
-                      src={qrDataUrl}
-                      alt={`QRIS ${order.orderId}`}
-                      className="w-44 h-44 rounded-lg bg-white p-1.5 border border-[#E8DFF5]"
-                    />
-                  ) : order.qrImageUrl ? (
-                    <img
-                      src={order.qrImageUrl}
-                      alt={`QRIS ${order.orderId}`}
-                      referrerPolicy="no-referrer"
-                      className="w-44 h-44 rounded-lg bg-white p-1.5 border border-[#E8DFF5] object-contain"
-                    />
-                  ) : null}
+                  <div className="w-full flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#221B30]">
+                      Selesaikan pembayaran QRIS
+                    </span>
+                    {hasExpiryTimestamp && (
+                      <span
+                        className={`inline-flex items-center gap-1 font-mono font-semibold tabular-nums ${
+                          isQrExpired ? 'text-[#991B1B]' : 'text-[#92400E]'
+                        }`}
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        {isQrExpired ? 'Kedaluwarsa' : formatCountdown(remainingMs)}
+                      </span>
+                    )}
+                  </div>
+
+                  {!isQrExpired ? (
+                    <>
+                      {qrDataUrl ? (
+                        <img
+                          src={qrDataUrl}
+                          alt={`QRIS ${order.orderId}`}
+                          className="w-48 h-48 rounded-lg bg-white p-1.5 border border-[#E8DFF5]"
+                        />
+                      ) : order.qrImageUrl ? (
+                        <img
+                          src={order.qrImageUrl}
+                          alt={`QRIS ${order.orderId}`}
+                          referrerPolicy="no-referrer"
+                          className="w-48 h-48 rounded-lg bg-white p-1.5 border border-[#E8DFF5] object-contain"
+                        />
+                      ) : (
+                        <div className="w-48 h-48 rounded-lg bg-white border border-[#E8DFF5] flex items-center justify-center text-xs text-[#625874] px-3">
+                          Menyiapkan kode QR...
+                        </div>
+                      )}
+                      <p className="font-mono text-base font-bold text-[#7C5CBF] tabular-nums">
+                        {formatIDR(order.price)}
+                      </p>
+                    </>
+                  ) : (
+                    <div className="w-full rounded-lg bg-[#FEE2E2] border border-[#FECACA] p-3 text-xs text-[#991B1B]">
+                      Waktu pembayaran QRIS sudah berakhir. Klik tombol di bawah untuk memastikan
+                      status terbaru atau buat pesanan baru.
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => void handleRecheckPayment()}

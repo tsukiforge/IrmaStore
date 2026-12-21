@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { applicationDefault, cert, getApp, getApps, initializeApp, App } from 'firebase-admin/app';
-import { Firestore, getFirestore } from 'firebase-admin/firestore';
+import { applicationDefault, cert, getApp, getApps, initializeApp, type App } from 'firebase-admin/app';
+import { type Firestore, getFirestore } from 'firebase-admin/firestore';
 
 interface AppletConfigFile {
   projectId?: string;

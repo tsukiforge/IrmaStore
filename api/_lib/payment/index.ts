@@ -1,5 +1,5 @@
-import { MidtransQrisAdapter } from './midtransAdapter';
-import { PaymentConfigError, PaymentGatewayAdapter } from './types';
+import { MidtransQrisAdapter } from './midtransAdapter.js';
+import { PaymentConfigError, type PaymentGatewayAdapter } from './types.js';
 
 let cachedAdapter: PaymentGatewayAdapter | null = null;
 let cachedGatewayName = '';

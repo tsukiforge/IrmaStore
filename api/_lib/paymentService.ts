@@ -1,7 +1,7 @@
 import { FieldValue } from 'firebase-admin/firestore';
-import { getAdminDb } from './firebaseAdmin';
-import { getPaymentGateway } from './payment';
-import { PaymentConfigError, PaymentGatewayError } from './payment/types';
+import { getAdminDb } from './firebaseAdmin.js';
+import { getPaymentGateway } from './payment/index.js';
+import { PaymentConfigError, PaymentGatewayError } from './payment/types.js';
 import {
   computeServerOrderPricing,
   DEFAULT_PRICE_PER_ROBUX,
@@ -11,16 +11,19 @@ import {
   normalizeWhatsapp,
   ORDER_ID_RE,
   PRODUCT_ID_RE,
-  PromoData,
+  type PromoData,
   ROBLOX_USERNAME_RE,
   WHATSAPP_RE,
-} from './pricing';
-import { checkRateLimit, lookupRobloxUsername } from './robloxLookup';
-import { sendAdminTelegramOrderPaidAlert } from './telegram';
+} from './pricing.js';
+import { checkRateLimit, lookupRobloxUsername } from './robloxLookup.js';
+import {
+  sendAdminTelegramOrderPaidAlert,
+  sendAdminTelegramOrderReviewAlert,
+} from './telegram.js';
 import {
   getOperationalScheduleNotice,
   getWibTimeParts,
-} from '../../src/utils/operationalHours';
+} from '../../src/utils/operationalHours.js';
 
 export interface ApiResult {
   status: number;
@@ -32,6 +35,7 @@ export type OrderStatus = 'Pending' | 'Paid' | 'Processing' | 'Completed' | 'Can
 export type PaymentTransitionDecision =
   | { action: 'MARK_PAID' }
   | { action: 'MARK_CANCELLED'; reason: string }
+  | { action: 'FLAG_REVIEW'; reason: string }
   | { action: 'UPDATE_RAW_ONLY' }
   | { action: 'NOOP'; reason: string };
 
@@ -40,12 +44,14 @@ export type PaymentTransitionDecision =
  * Rules:
  * - Only Pending -> Paid on settlement (or capture + accept).
  * - expire / cancel / deny NEVER overwrite Paid, Processing, or Completed.
+ * - Late settlement on Cancelled flags needsReview=true ONCE (idempotent via alreadyNeedsReview).
  * - Duplicate settlement webhooks are NOOP (idempotent).
  */
 export function decidePaymentStatusAction(
   currentStatus: string,
   gatewayStatus: string,
-  fraudStatus = ''
+  fraudStatus = '',
+  alreadyNeedsReview = false
 ): PaymentTransitionDecision {
   const status = String(gatewayStatus || '').toLowerCase();
   const fraud = String(fraudStatus || '').toLowerCase();
@@ -60,8 +66,14 @@ export function decidePaymentStatusAction(
 
   if (currentStatus === 'Cancelled') {
     if (isSettled) {
-      // Late settlement after expiry/cancel: leave Cancelled and flag raw status for manual admin review
-      return { action: 'UPDATE_RAW_ONLY' };
+      if (alreadyNeedsReview) {
+        return { action: 'NOOP', reason: 'Cancelled order already flagged for review' };
+      }
+      return {
+        action: 'FLAG_REVIEW',
+        reason:
+          'Pembayaran QRIS masuk (settlement) setelah order berstatus Cancelled. Perlu verifikasi manual (kirim Robux atau refund).',
+      };
     }
     return { action: 'NOOP', reason: 'Order already Cancelled' };
   }
@@ -98,6 +110,8 @@ interface OrderDocData {
   qrImageUrl?: string | null;
   paymentExpiryAt?: string | null;
   paymentStatusRaw?: string;
+  needsReview?: boolean;
+  reviewReason?: string;
   paidAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -376,10 +390,13 @@ async function applyGatewayStatusIdempotently(params: {
   error?: string;
   newStatus?: OrderStatus;
   didTransitionToPaid: boolean;
+  didFlagReview: boolean;
   orderData?: OrderDocData;
 }> {
   const orderRef = params.db.collection('orders').doc(params.orderId);
   let didTransitionToPaid = false;
+  let didFlagReview = false;
+  let reviewReason = '';
   let finalStatus: OrderStatus = 'Pending';
   let snapshotOrderData: OrderDocData | undefined;
 
@@ -403,7 +420,8 @@ async function applyGatewayStatusIdempotently(params: {
     const decision = decidePaymentStatusAction(
       order.status,
       params.transactionStatus,
-      params.fraudStatus
+      params.fraudStatus,
+      Boolean(order.needsReview)
     );
     finalStatus = order.status;
 
@@ -441,6 +459,37 @@ async function applyGatewayStatusIdempotently(params: {
       return { ok: true, httpStatus: 200 };
     }
 
+    if (decision.action === 'FLAG_REVIEW') {
+      didFlagReview = true;
+      reviewReason = decision.reason;
+
+      tx.update(orderRef, {
+        needsReview: true,
+        reviewReason: decision.reason,
+        paymentStatusRaw: params.transactionStatus,
+        paymentTransactionId: params.transactionId || order.paymentTransactionId || '',
+        updatedAt: now,
+      });
+
+      const reviewNotifRef = params.db
+        .collection('notifications')
+        .doc(`order_review_${params.orderId}`);
+      tx.set(
+        reviewNotifRef,
+        {
+          audience: 'admin',
+          orderId: params.orderId,
+          title: `Perlu Review Manual — ${params.orderId}`,
+          message: `@${order.robloxUsername} (${order.robux}R, Rp${Math.round(order.price).toLocaleString('id-ID')}): pembayaran settlement masuk setelah order Cancelled.`,
+          type: 'review_required',
+          isRead: false,
+          createdAt: now,
+        },
+        { merge: false }
+      );
+      return { ok: true, httpStatus: 200 };
+    }
+
     if (decision.action === 'MARK_CANCELLED') {
       finalStatus = 'Cancelled';
       tx.update(orderRef, {
@@ -463,11 +512,11 @@ async function applyGatewayStatusIdempotently(params: {
   });
 
   if (!txResult.ok) {
-    return { ...txResult, didTransitionToPaid: false };
+    return { ...txResult, didTransitionToPaid: false, didFlagReview: false };
   }
 
-  // Phase 5: Send Telegram alert ONLY on first transition to Paid.
-  // Failure MUST NOT rollback Paid status.
+  // Phase 5: Send Telegram alert ONLY on first transition to Paid or first FLAG_REVIEW.
+  // Failure MUST NOT rollback Firestore state.
   if (didTransitionToPaid && snapshotOrderData) {
     try {
       const storeSettings = await readStoreSettings(params.db);
@@ -490,6 +539,20 @@ async function applyGatewayStatusIdempotently(params: {
     } catch (err) {
       console.error('Non-fatal Telegram alert error:', err instanceof Error ? err.message : String(err));
     }
+  } else if (didFlagReview && snapshotOrderData) {
+    try {
+      const wib = getWibTimeParts(new Date());
+      await sendAdminTelegramOrderReviewAlert({
+        orderId: snapshotOrderData.orderId,
+        robloxUsername: snapshotOrderData.robloxUsername,
+        robux: snapshotOrderData.robux,
+        price: snapshotOrderData.price,
+        reason: reviewReason,
+        detectedAtWib: wib.formattedTime,
+      });
+    } catch (err) {
+      console.error('Non-fatal Telegram review alert error:', err instanceof Error ? err.message : String(err));
+    }
   }
 
   return {
@@ -497,6 +560,7 @@ async function applyGatewayStatusIdempotently(params: {
     httpStatus: 200,
     newStatus: finalStatus,
     didTransitionToPaid,
+    didFlagReview,
     orderData: snapshotOrderData,
   };
 }
@@ -566,6 +630,7 @@ export async function handlePaymentWebhook(
         orderId: event.orderId,
         status: result.newStatus,
         transitionedToPaid: result.didTransitionToPaid,
+        flaggedForReview: result.didFlagReview,
       },
     };
   } catch (err) {

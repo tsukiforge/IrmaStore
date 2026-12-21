@@ -1,4 +1,4 @@
-import { extractClientIp, lookupRobloxUsername } from '../_lib/robloxLookup';
+import { extractClientIp, lookupRobloxUsername } from '../_lib/robloxLookup.js';
 
 interface ReqLike {
   method?: string;
