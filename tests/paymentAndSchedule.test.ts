@@ -8,7 +8,10 @@ import {
   verifyMidtransSignatureValue,
 } from '../api/_lib/payment/midtransAdapter.js';
 import { decidePaymentStatusAction } from '../api/_lib/paymentService.js';
-import { getOperationalScheduleNotice } from '../src/utils/operationalHours.js';
+import {
+  buildPaymentProofWaUrl,
+  getOperationalScheduleNotice,
+} from '../src/utils/operationalHours.js';
 import { ALLOWED_ADMIN_ORDER_TRANSITIONS } from '../src/types/store.js';
 
 test('pricing rejects fake promo, inactive promo, wrong tier, and Rp0 final price', () => {
@@ -219,3 +222,29 @@ test('all relative imports in api/ use explicit .js extensions for Node ESM', ()
 
   assert.deepEqual(missingExt, []);
 });
+
+test('buildPaymentProofWaUrl includes all required proof fields and uses settings phone', () => {
+  const url = buildPaymentProofWaUrl({
+    adminPhone: '0812-3456-7890',
+    orderId: 'ARM-261220-PROOF',
+    username: '@PlayerSatu',
+    robux: 250,
+    price: 37500,
+    operationalNotice: 'Order diproses hari ini.',
+    storeName: 'ArmetStore',
+  });
+
+  const parsed = new URL(url);
+  assert.equal(parsed.origin, 'https://wa.me');
+  assert.equal(parsed.pathname, '/6281234567890');
+
+  const text = parsed.searchParams.get('text') || '';
+  assert.match(text, /BUKTI PEMBAYARAN/);
+  assert.match(text, /ARM-261220-PROOF/);
+  assert.match(text, /@PlayerSatu/);
+  assert.match(text, /250 Robux/);
+  assert.match(text, /Rp37\.500/);
+  assert.match(text, /Sudah dibayar via QRIS/);
+  assert.match(text, /Order diproses hari ini\./);
+});
+

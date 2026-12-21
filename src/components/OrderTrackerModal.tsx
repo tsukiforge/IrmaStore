@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Bell, Clock, ExternalLink, RefreshCw, Search, X } from 'lucide-react';
+import { Bell, Clock, ExternalLink, MessageCircle, RefreshCw, Search, X } from 'lucide-react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import {
   db,
@@ -17,7 +17,10 @@ import {
 } from '../utils/format';
 import {
   buildFastTrackWaUrl,
+  buildPaymentProofWaUrl,
   getOperationalScheduleNotice,
+  hasPaidWaRedirected,
+  markPaidWaRedirected,
 } from '../utils/operationalHours';
 
 interface OrderTrackerModalProps {
@@ -51,7 +54,22 @@ export function OrderTrackerModal({
   const [notifPerm, setNotifPerm] = useState<string>(
     supportsBrowserNotifications() ? Notification.permission : 'unsupported'
   );
+  const [redirectCountdown, setRedirectCountdown] = useState<number | null>(null);
   const prevStatusRef = useRef<string | null>(null);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const redirectIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const redirectTriggeredForRef = useRef<string | null>(null);
+
+  const clearRedirectTimers = () => {
+    if (redirectTimerRef.current) {
+      clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = null;
+    }
+    if (redirectIntervalRef.current) {
+      clearInterval(redirectIntervalRef.current);
+      redirectIntervalRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (initialOrderId) {
@@ -143,6 +161,75 @@ export function OrderTrackerModal({
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [order?.status, order?.paymentExpiryAt]);
+
+  const latestWaParamsRef = useRef({
+    adminWhatsapp,
+    storeName,
+    openHour,
+    closeHour,
+    username: order?.robloxUsername ?? '',
+    robux: order?.robux ?? 0,
+    price: order?.price ?? 0,
+  });
+  latestWaParamsRef.current = {
+    adminWhatsapp,
+    storeName,
+    openHour,
+    closeHour,
+    username: order?.robloxUsername ?? '',
+    robux: order?.robux ?? 0,
+    price: order?.price ?? 0,
+  };
+
+  // Auto-redirect once to admin WhatsApp 3 seconds after order first becomes Paid
+  useEffect(() => {
+    if (!open || !order?.orderId || order.status !== 'Paid') {
+      clearRedirectTimers();
+      setRedirectCountdown(null);
+      return;
+    }
+
+    const orderId = order.orderId;
+    if (redirectTriggeredForRef.current === orderId || hasPaidWaRedirected(orderId)) {
+      return;
+    }
+
+    clearRedirectTimers();
+    setRedirectCountdown(3);
+    redirectIntervalRef.current = setInterval(() => {
+      setRedirectCountdown((prev) => {
+        if (prev === null || prev <= 1) return null;
+        return prev - 1;
+      });
+    }, 1000);
+
+    redirectTimerRef.current = setTimeout(() => {
+      clearRedirectTimers();
+      if (hasPaidWaRedirected(orderId)) return;
+      redirectTriggeredForRef.current = orderId;
+      markPaidWaRedirected(orderId);
+      setRedirectCountdown(null);
+      const latest = latestWaParamsRef.current;
+      const noticeText = getOperationalScheduleNotice(new Date(), {
+        openHour: latest.openHour,
+        closeHour: latest.closeHour,
+      }).message;
+      const targetUrl = buildPaymentProofWaUrl({
+        adminPhone: latest.adminWhatsapp,
+        orderId,
+        username: latest.username,
+        robux: latest.robux,
+        price: latest.price,
+        operationalNotice: noticeText,
+        storeName: latest.storeName,
+      });
+      window.location.href = targetUrl;
+    }, 3000);
+
+    return () => {
+      clearRedirectTimers();
+    };
+  }, [open, order?.orderId, order?.status]);
 
   if (!open) return null;
 
@@ -390,9 +477,17 @@ export function OrderTrackerModal({
 
               {/* Operational Hours Info after Paid */}
               {order.status === 'Paid' && (
-                <div className="flex items-start gap-2 rounded-xl bg-[#DBEAFE] border border-[#BFDBFE] px-3.5 py-2.5 text-xs text-[#1E40AF]">
-                  <Clock className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{scheduleNotice.message}</span>
+                <div className="flex items-start gap-2.5 rounded-xl bg-[#DCFCE7] border border-[#BBF7D0] px-3.5 py-3 text-xs text-[#14532D]">
+                  <Clock className="w-4 h-4 shrink-0 mt-0.5 text-[#166534]" />
+                  <div className="space-y-1">
+                    <p className="font-semibold">Pembayaran QRIS berhasil diterima!</p>
+                    <p className="leading-relaxed">{scheduleNotice.message}</p>
+                    {redirectCountdown !== null && (
+                      <p className="font-semibold text-[#166534] pt-0.5">
+                        Mengarahkan otomatis ke WhatsApp admin dalam {redirectCountdown} detik...
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -412,22 +507,51 @@ export function OrderTrackerModal({
                 </div>
               </div>
 
-              <a
-                href={buildFastTrackWaUrl({
-                  adminPhone: adminWhatsapp,
-                  orderId: order.orderId,
-                  username: order.robloxUsername,
-                  robux: order.robux,
-                  price: order.price,
-                  storeName,
-                })}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#F3EFFA] text-[#543991] text-sm font-medium hover:bg-[#E8DFF5] transition-colors"
-              >
-                Chat WA agar lebih cepat (jika admin aktif)
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              {order.status === 'Paid' ? (
+                <div className="space-y-2 pt-1">
+                  <a
+                    href={buildPaymentProofWaUrl({
+                      adminPhone: adminWhatsapp,
+                      orderId: order.orderId,
+                      username: order.robloxUsername,
+                      robux: order.robux,
+                      price: order.price,
+                      operationalNotice: scheduleNotice.message,
+                      storeName,
+                    })}
+                    onClick={() => {
+                      clearRedirectTimers();
+                      markPaidWaRedirected(order.orderId);
+                      redirectTriggeredForRef.current = order.orderId;
+                      setRedirectCountdown(null);
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-[#16A34A] text-white text-sm sm:text-base font-bold hover:bg-[#15803D] transition-colors text-center"
+                  >
+                    <MessageCircle className="w-5 h-5 shrink-0" />
+                    <span>Kirim Bukti Pembayaran ke WhatsApp (wajib)</span>
+                  </a>
+                  <p className="text-xs text-center font-semibold text-[#166534]">
+                    Pesanan diproses setelah bukti dikirim.
+                  </p>
+                </div>
+              ) : (
+                <a
+                  href={buildFastTrackWaUrl({
+                    adminPhone: adminWhatsapp,
+                    orderId: order.orderId,
+                    username: order.robloxUsername,
+                    robux: order.robux,
+                    price: order.price,
+                    storeName,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#F3EFFA] text-[#543991] text-sm font-medium hover:bg-[#E8DFF5] transition-colors"
+                >
+                  Chat WA agar lebih cepat (jika admin aktif)
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
             </div>
           )}
         </div>

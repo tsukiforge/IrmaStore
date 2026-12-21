@@ -145,3 +145,54 @@ export function buildFastTrackWaUrl(params: {
   ];
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
+
+export function buildPaymentProofWaUrl(params: {
+  adminPhone: string;
+  orderId: string;
+  username: string;
+  robux: number;
+  price: number;
+  operationalNotice: string;
+  storeName?: string;
+}): string {
+  const digits = (params.adminPhone || '62895406016635').replace(/\D/g, '');
+  const cleanPhone = digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
+  const brand = params.storeName || 'ArmetStore';
+  const cleanUsername = params.username.trim().replace(/^@/, '');
+  const lines = [
+    '*BUKTI PEMBAYARAN*',
+    `Halo Admin *${brand}*,`,
+    'Saya sudah menyelesaikan pembayaran QRIS. Mohon verifikasi dan proses pesanan berikut:',
+    '────────────────────',
+    `Order ID   : ${params.orderId}`,
+    `Username   : @${cleanUsername}`,
+    `Jumlah     : ${Math.round(params.robux).toLocaleString('id-ID')} Robux`,
+    `Total      : Rp${Math.round(params.price).toLocaleString('id-ID')}`,
+    `Status     : Sudah dibayar via QRIS`,
+    `Jadwal     : ${params.operationalNotice}`,
+    '────────────────────',
+    'Terima kasih.',
+  ];
+  return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(lines.join('\n'))}`;
+}
+
+const PAID_WA_REDIRECT_KEY_PREFIX = 'armetstore_paid_wa_redirected_';
+
+export function hasPaidWaRedirected(orderId: string): boolean {
+  if (typeof window === 'undefined' || !orderId) return false;
+  try {
+    return window.localStorage.getItem(`${PAID_WA_REDIRECT_KEY_PREFIX}${orderId}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markPaidWaRedirected(orderId: string): void {
+  if (typeof window === 'undefined' || !orderId) return;
+  try {
+    window.localStorage.setItem(`${PAID_WA_REDIRECT_KEY_PREFIX}${orderId}`, '1');
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+

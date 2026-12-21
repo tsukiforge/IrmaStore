@@ -1562,6 +1562,15 @@ export function AdminPage() {
                 </div>
               </div>
 
+              <div className="flex items-start gap-2.5 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] px-4 py-3 text-xs text-[#92400E]">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  <strong>Pengingat Verifikasi:</strong> Cocokkan <strong>Order ID</strong> dan
+                  pastikan status pesanan di panel ini <strong>Paid</strong> sebelum mengirim Robux.{' '}
+                  <strong>Jangan percaya screenshot pembayaran saja.</strong>
+                </p>
+              </div>
+
               <div className="bg-white border border-[#E8DFF5] rounded-2xl overflow-hidden">
                 {filteredOrders.length === 0 ? (
                   <div className="p-10 text-center text-sm text-[#625874]">
@@ -2429,6 +2438,17 @@ export function AdminPage() {
                   </span>
                 </p>
               </div>
+
+              {(editingOrder.status === 'Paid' || editingOrder.status === 'Processing') && (
+                <div className="flex items-start gap-2 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] p-3 text-xs text-[#92400E]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    Cocokkan <strong>Order ID</strong> ({editingOrder.orderId}) dan pastikan status
+                    di sistem adalah <strong>Paid</strong> sebelum mengirim Robux.{' '}
+                    <strong>Jangan percaya screenshot saja.</strong>
+                  </p>
+                </div>
+              )}
 
               {editingOrder.needsReview && (
                 <div className="rounded-xl bg-[#FEE2E2] border border-[#FECACA] p-3.5 text-xs text-[#991B1B] space-y-2.5">
