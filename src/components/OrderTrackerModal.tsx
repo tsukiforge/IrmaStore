@@ -1,32 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, ExternalLink, Search, X } from 'lucide-react';
-import {
-  collection,
-  doc,
-  limit,
-  onSnapshot,
-  query,
-  where,
-} from 'firebase/firestore';
+import QRCode from 'qrcode';
+import { Bell, Clock, ExternalLink, RefreshCw, Search, X } from 'lucide-react';
+import { doc, onSnapshot } from 'firebase/firestore';
 import {
   db,
   requestNotificationPermission,
   showBrowserNotification,
   supportsBrowserNotifications,
 } from '../lib/firebase';
-import { NotificationRecord, OrderRecord } from '../types/store';
+import { BRAND_NAME, OrderRecord, OrderStatus } from '../types/store';
 import {
-  buildOrderWhatsAppUrl,
   formatIDR,
   formatTimestamp,
   getStatusLabel,
   getStatusStyle,
 } from '../utils/format';
+import {
+  buildFastTrackWaUrl,
+  getOperationalScheduleNotice,
+} from '../utils/operationalHours';
 
 interface OrderTrackerModalProps {
   open: boolean;
   initialOrderId: string;
   adminWhatsapp: string;
+  storeName?: string;
+  openHour?: number;
+  closeHour?: number;
   onClose: () => void;
 }
 
@@ -34,14 +34,19 @@ export function OrderTrackerModal({
   open,
   initialOrderId,
   adminWhatsapp,
+  storeName = BRAND_NAME,
+  openHour = 7,
+  closeHour = 22,
   onClose,
 }: OrderTrackerModalProps) {
   const [inputCode, setInputCode] = useState(initialOrderId);
   const [activeOrderId, setActiveOrderId] = useState(initialOrderId);
   const [order, setOrder] = useState<OrderRecord | null>(null);
-  const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [checkingPayment, setCheckingPayment] = useState(false);
+  const [checkMsg, setCheckMsg] = useState<string | null>(null);
   const [notifPerm, setNotifPerm] = useState<string>(
     supportsBrowserNotifications() ? Notification.permission : 'unsupported'
   );
@@ -67,6 +72,7 @@ export function OrderTrackerModal({
 
     setLoading(true);
     setNotFound(false);
+    setCheckMsg(null);
     prevStatusRef.current = null;
 
     const unsubOrder = onSnapshot(
@@ -96,43 +102,32 @@ export function OrderTrackerModal({
       }
     );
 
-    const notifQuery = query(
-      collection(db, 'notifications'),
-      where('audience', '==', 'order'),
-      where('orderId', '==', cleanId),
-      limit(10)
-    );
-
-    const unsubNotif = onSnapshot(
-      notifQuery,
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() }) as NotificationRecord)
-          .sort((a, b) => {
-            const ta =
-              typeof a.createdAt === 'object' && a.createdAt && 'toMillis' in a.createdAt
-                ? (a.createdAt as { toMillis: () => number }).toMillis()
-                : 0;
-            const tb =
-              typeof b.createdAt === 'object' && b.createdAt && 'toMillis' in b.createdAt
-                ? (b.createdAt as { toMillis: () => number }).toMillis()
-                : 0;
-            return tb - ta;
-          });
-        setNotifications(list);
-      },
-      () => {
-        setNotifications([]);
-      }
-    );
-
     return () => {
       unsubOrder();
-      unsubNotif();
     };
   }, [open, activeOrderId]);
 
+  useEffect(() => {
+    let active = true;
+    if (!order || order.status !== 'Pending' || !order.qrString) {
+      setQrDataUrl(null);
+      return;
+    }
+    QRCode.toDataURL(order.qrString, { width: 220, margin: 2 })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [order?.status, order?.qrString]);
+
   if (!open) return null;
+
+  const scheduleNotice = getOperationalScheduleNotice(new Date(), { openHour, closeHour });
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,6 +137,31 @@ export function OrderTrackerModal({
   const handleEnableNotifications = async () => {
     const res = await requestNotificationPermission();
     setNotifPerm(res);
+  };
+
+  const handleRecheckPayment = async () => {
+    if (!order) return;
+    setCheckingPayment(true);
+    setCheckMsg(null);
+    try {
+      const res = await fetch(`/api/payment/status?orderId=${encodeURIComponent(order.orderId)}`);
+      const data = (await res.json()) as { status?: OrderStatus; error?: string };
+      if (!res.ok) {
+        setCheckMsg(data.error || 'Gagal memeriksa status pembayaran.');
+        return;
+      }
+      if (data.status === 'Paid' || data.status === 'Processing' || data.status === 'Completed') {
+        setCheckMsg('Pembayaran terkonfirmasi!');
+      } else if (data.status === 'Cancelled') {
+        setCheckMsg('Pembayaran kedaluwarsa atau dibatalkan.');
+      } else {
+        setCheckMsg('Masih menunggu pembayaran QRIS.');
+      }
+    } catch {
+      setCheckMsg('Tidak dapat memeriksa status saat ini.');
+    } finally {
+      setCheckingPayment(false);
+    }
   };
 
   return (
@@ -178,7 +198,7 @@ export function OrderTrackerModal({
               type="text"
               value={inputCode}
               onChange={(e) => setInputCode(e.target.value.toUpperCase())}
-              placeholder="Masukkan Order ID (cth: IRM-261213-AB12C)"
+              placeholder="Masukkan Order ID (cth: ARM-261213-AB12C)"
               className="flex-1 min-w-0 px-4 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono text-[#221B30] placeholder:text-[#877D99] placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
             />
             <button
@@ -238,7 +258,7 @@ export function OrderTrackerModal({
                 <div className="pt-2 border-t border-[#E8DFF5] space-y-2 text-sm">
                   <div className="flex justify-between">
                     <span className="text-[#625874]">Username Roblox</span>
-                    <span className="font-medium text-[#221B30]">{order.robloxUsername}</span>
+                    <span className="font-medium text-[#221B30]">@{order.robloxUsername}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[#625874]">Paket</span>
@@ -272,36 +292,77 @@ export function OrderTrackerModal({
                 </p>
               </div>
 
-              {notifications.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-xs font-medium text-[#625874]">Riwayat Notifikasi</p>
-                  <div className="divide-y divide-[#E8DFF5] border border-[#E8DFF5] rounded-xl overflow-hidden">
-                    {notifications.map((n) => (
-                      <div key={n.id} className="p-3.5 bg-white">
-                        <p className="text-xs font-semibold text-[#221B30]">{n.title}</p>
-                        <p className="text-xs text-[#625874] mt-0.5">{n.message}</p>
-                        <p className="text-[11px] text-[#877D99] mt-1">
-                          {formatTimestamp(n.createdAt)}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
+              {/* Show QR & re-check button if order is still Pending QRIS */}
+              {order.status === 'Pending' && (order.qrString || order.qrImageUrl) && (
+                <div className="rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] p-4 flex flex-col items-center text-center space-y-2.5">
+                  <p className="text-xs font-medium text-[#221B30]">
+                    Selesaikan pembayaran QRIS
+                  </p>
+                  {qrDataUrl ? (
+                    <img
+                      src={qrDataUrl}
+                      alt={`QRIS ${order.orderId}`}
+                      className="w-44 h-44 rounded-lg bg-white p-1.5 border border-[#E8DFF5]"
+                    />
+                  ) : order.qrImageUrl ? (
+                    <img
+                      src={order.qrImageUrl}
+                      alt={`QRIS ${order.orderId}`}
+                      referrerPolicy="no-referrer"
+                      className="w-44 h-44 rounded-lg bg-white p-1.5 border border-[#E8DFF5] object-contain"
+                    />
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => void handleRecheckPayment()}
+                    disabled={checkingPayment}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 rounded-xl border border-[#E8DFF5] bg-white text-xs font-medium text-[#543991] hover:bg-[#F3EFFA] cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${checkingPayment ? 'animate-spin' : ''}`} />
+                    {checkingPayment ? 'Memeriksa...' : 'Cek Status Pembayaran'}
+                  </button>
+                  {checkMsg && <p className="text-xs text-[#403652]">{checkMsg}</p>}
                 </div>
               )}
 
+              {/* Operational Hours Info after Paid */}
+              {order.status === 'Paid' && (
+                <div className="flex items-start gap-2 rounded-xl bg-[#DBEAFE] border border-[#BFDBFE] px-3.5 py-2.5 text-xs text-[#1E40AF]">
+                  <Clock className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{scheduleNotice.message}</span>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-[#625874]">Riwayat Status</p>
+                <div className="border border-[#E8DFF5] rounded-xl bg-white p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#221B30]">Pesanan Dibuat</span>
+                    <span className="text-[#877D99]">{formatTimestamp(order.createdAt)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E8DFF5]">
+                    <span className="font-semibold text-[#221B30]">
+                      Status Terkini: {getStatusLabel(order.status)}
+                    </span>
+                    <span className="text-[#877D99]">{formatTimestamp(order.updatedAt)}</span>
+                  </div>
+                </div>
+              </div>
+
               <a
-                href={buildOrderWhatsAppUrl({
+                href={buildFastTrackWaUrl({
                   adminPhone: adminWhatsapp,
+                  orderId: order.orderId,
                   username: order.robloxUsername,
                   robux: order.robux,
                   price: order.price,
-                  orderId: order.orderId,
+                  storeName,
                 })}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#F3EFFA] text-[#543991] text-sm font-medium hover:bg-[#E8DFF5] transition-colors"
               >
-                Hubungi Admin via WhatsApp
+                Chat WA agar lebih cepat (jika admin aktif)
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>

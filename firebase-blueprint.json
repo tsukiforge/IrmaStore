@@ -115,7 +115,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["Pending", "Processing", "Completed", "Cancelled"]
+          "enum": ["Pending", "Paid", "Processing", "Completed", "Cancelled"]
         },
         "adminNote": {
           "type": "string",
@@ -193,7 +193,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["new_order", "processing", "completed", "cancelled", "announcement"]
+          "enum": ["new_order", "paid", "processing", "completed", "cancelled", "announcement"]
         },
         "isRead": {
           "type": "boolean"
@@ -268,6 +268,17 @@
         "operatingHours": {
           "type": "string",
           "maxLength": 100
+        },
+        "openHour": {
+          "type": "number",
+          "description": "Opening hour in Asia/Jakarta (0-23, default 7)."
+        },
+        "closeHour": {
+          "type": "number",
+          "description": "Last active hour inclusive in Asia/Jakarta (0-23, default 22 for 22.59 WIB)."
+        },
+        "pricePerRobux": {
+          "type": "number"
         },
         "updatedAt": {
           "type": "string",

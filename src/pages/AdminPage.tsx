@@ -54,7 +54,9 @@ import {
 } from '../lib/firebase';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import {
+  ALLOWED_ADMIN_ORDER_TRANSITIONS,
   AnnouncementRecord,
+  BRAND_NAME,
   DEFAULT_STORE_SETTINGS,
   INITIAL_ROBUX_PRODUCTS,
   NotificationRecord,
@@ -75,6 +77,10 @@ import {
   getStatusStyle,
   validateCustomerWhatsappForDelivery,
 } from '../utils/format';
+import {
+  buildOperatingHoursLabel,
+  normalizeOperatingHour,
+} from '../utils/operationalHours';
 
 type AdminTab = 'dashboard' | 'orders' | 'products' | 'promos' | 'notifications' | 'settings';
 
@@ -91,7 +97,7 @@ export function AdminPage() {
 
   // Dashboard state
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; variant: 'success' | 'error' } | null>(null);
 
   // Firestore data state
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -155,10 +161,33 @@ export function AdminPage() {
   );
   const initialOrdersLoadedRef = useRef(false);
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
+  const knownOrderStatusRef = useRef<Map<string, OrderStatus>>(new Map());
 
-  const notifyToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3200);
+  const notifyToast = (message: string, variant: 'success' | 'error' = 'success') => {
+    setToast({ message, variant });
+    setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, variant === 'error' ? 5000 : 3200);
+  };
+
+  const reportAdminError = (
+    err: unknown,
+    operation: OperationType,
+    path: string,
+    fallbackMessage: string
+  ): string => {
+    try {
+      handleFirestoreError(err, operation, path);
+    } catch {
+      // Prevent rethrowing inside event handlers so admin always sees feedback
+    }
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+    const userMsg =
+      rawMsg.includes('permission-denied') || rawMsg.includes('insufficient permissions')
+        ? `${fallbackMessage} (Izin ditolak / data tidak valid menurut aturan keamanan.)`
+        : fallbackMessage;
+    notifyToast(userMsg, 'error');
+    return userMsg;
   };
 
   const syncAdminProfile = async (currentUser: User) => {
@@ -182,7 +211,7 @@ export function AdminPage() {
       ) {
         await setDoc(adminDocRef, {
           email: currentUser.email,
-          name: (currentUser.displayName || 'Admin IrmaStore').slice(0, 80),
+          name: (currentUser.displayName || `Admin ${BRAND_NAME}`).slice(0, 80),
           role: 'admin',
           createdAt: serverTimestamp(),
         });
@@ -249,15 +278,31 @@ export function AdminPage() {
         const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as OrderRecord);
         if (!initialOrdersLoadedRef.current) {
           knownOrderIdsRef.current = new Set(list.map((o) => o.id));
+          knownOrderStatusRef.current = new Map(list.map((o) => [o.id, o.status]));
           initialOrdersLoadedRef.current = true;
         } else {
+          const newlyPaid = list.filter(
+            (o) => o.status === 'Paid' && knownOrderStatusRef.current.get(o.id) !== 'Paid'
+          );
           const newOrders = list.filter((o) => !knownOrderIdsRef.current.has(o.id));
-          list.forEach((o) => knownOrderIdsRef.current.add(o.id));
-          if (newOrders.length > 0) {
+          list.forEach((o) => {
+            knownOrderIdsRef.current.add(o.id);
+            knownOrderStatusRef.current.set(o.id, o.status);
+          });
+          if (newlyPaid.length > 0) {
+            const paidOrder = newlyPaid[0];
+            setLatestOrderAlert(paidOrder);
+            void showBrowserNotification(
+              `Pembayaran Diterima (PAID) — ${BRAND_NAME}!`,
+              `@${paidOrder.robloxUsername} sudah melunasi ${paidOrder.robux} Robux (${formatIDR(paidOrder.price)}) · ${paidOrder.orderId}`,
+              { url: '/admin', playSound: true, requireInteraction: true }
+            );
+            notifyToast(`Pembayaran QRIS diterima: ${paidOrder.orderId} (siap dikirim!)`);
+          } else if (newOrders.length > 0) {
             const first = newOrders[0];
             setLatestOrderAlert(first);
             void showBrowserNotification(
-              'Pesanan Baru IrmaStore!',
+              `Pesanan Baru ${BRAND_NAME}!`,
               `${first.robloxUsername} memesan ${first.robux} Robux (${formatIDR(first.price)}) · ${first.orderId}`,
               { url: '/admin', playSound: true, requireInteraction: true }
             );
@@ -275,7 +320,11 @@ export function AdminPage() {
       }
     );
 
-    const privateQuery = query(collection(db, 'orderPrivate'), limit(100));
+    const privateQuery = query(
+      collection(db, 'orderPrivate'),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    );
     const unsubPrivate = onSnapshot(
       privateQuery,
       (snap) => {
@@ -316,6 +365,7 @@ export function AdminPage() {
     const notifQuery = query(
       collection(db, 'notifications'),
       where('audience', '==', 'admin'),
+      orderBy('createdAt', 'desc'),
       limit(50)
     );
     const unsubNotifs = onSnapshot(
@@ -380,6 +430,7 @@ export function AdminPage() {
     return {
       total: orders.length,
       pending: orders.filter((o) => o.status === 'Pending').length,
+      paid: orders.filter((o) => o.status === 'Paid').length,
       processing: orders.filter((o) => o.status === 'Processing').length,
       completed: orders.filter((o) => o.status === 'Completed').length,
       cancelled: orders.filter((o) => o.status === 'Cancelled').length,
@@ -389,12 +440,16 @@ export function AdminPage() {
   useEffect(() => {
     if (!isAdminVerified) return;
     const prevTitle = document.title;
+    const displayBrand = settings.storeName || BRAND_NAME;
+    const attentionCount = stats.paid + stats.pending;
     document.title =
-      stats.pending > 0 ? `(${stats.pending}) Pesanan Baru — IrmaStore Admin` : 'IrmaStore Admin';
+      attentionCount > 0
+        ? `(${attentionCount}) Pesanan Aktif — ${displayBrand} Admin`
+        : `${displayBrand} Admin`;
     return () => {
       document.title = prevTitle;
     };
-  }, [isAdminVerified, stats.pending]);
+  }, [isAdminVerified, stats.paid, stats.pending, settings.storeName]);
 
   const unreadNotifCount = useMemo(
     () => notifications.filter((n) => !n.isRead).length,
@@ -532,6 +587,15 @@ export function AdminPage() {
     e.preventDefault();
     if (!editingOrder) return;
     setOrderEditError(null);
+
+    const allowedNext = ALLOWED_ADMIN_ORDER_TRANSITIONS[editingOrder.status] || [editingOrder.status];
+    if (!allowedNext.includes(editStatus)) {
+      setOrderEditError(
+        `Transisi status tidak diizinkan: ${editingOrder.status} → ${editStatus}. Alur wajib: Pending → Paid (otomatis QRIS) → Processing → Completed.`
+      );
+      return;
+    }
+
     setSavingOrder(true);
     try {
       let autoWaUrl: string | null = null;
@@ -571,39 +635,12 @@ export function AdminPage() {
         });
       }
 
-      const batch = writeBatch(db);
-      const orderRef = doc(db, 'orders', editingOrder.id);
-      batch.update(orderRef, {
+      await updateDoc(doc(db, 'orders', editingOrder.id), {
         status: editStatus,
         adminNote: editAdminNote.trim().slice(0, 300),
         updatedAt: serverTimestamp(),
       });
 
-      const notifType =
-        editStatus === 'Processing'
-          ? 'processing'
-          : editStatus === 'Completed'
-            ? 'completed'
-            : editStatus === 'Cancelled'
-              ? 'cancelled'
-              : 'new_order';
-
-      if (editStatus !== editingOrder.status) {
-        const orderNotifRef = doc(collection(db, 'notifications'));
-        batch.set(orderNotifRef, {
-          audience: 'order',
-          orderId: editingOrder.orderId,
-          title: `Status Diperbarui: ${getStatusLabel(editStatus)}`,
-          message:
-            editAdminNote.trim() ||
-            `Pesanan ${editingOrder.orderId} untuk ${editingOrder.robloxUsername} kini berstatus ${getStatusLabel(editStatus)}.`,
-          type: notifType,
-          isRead: false,
-          createdAt: serverTimestamp(),
-        });
-      }
-
-      await batch.commit();
       const updatedOrder = editingOrder;
       setEditingOrder(null);
       setOrderEditError(null);
@@ -621,7 +658,13 @@ export function AdminPage() {
         notifyToast(`Pesanan ${updatedOrder.orderId} berhasil diperbarui.`);
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `orders/${editingOrder.id}`);
+      const userMsg = reportAdminError(
+        err,
+        OperationType.UPDATE,
+        `orders/${editingOrder.id}`,
+        'Gagal memperbarui status pesanan. Periksa alur status dan koneksi internet.'
+      );
+      setOrderEditError(userMsg);
     } finally {
       setSavingOrder(false);
     }
@@ -676,8 +719,7 @@ export function AdminPage() {
               : 'Lengkap (10R–2000R)';
       notifyToast(`${targets.length} paket ${label} berhasil disimpan ke Firestore.`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menyimpan paket.';
-      notifyToast(`Gagal mengisi pricelist: ${msg}`);
+      reportAdminError(err, OperationType.WRITE, 'products', 'Gagal mengisi pricelist paket Robux.');
     } finally {
       setSavingProduct(false);
     }
@@ -740,7 +782,7 @@ export function AdminPage() {
       }
       setProductModalOpen(false);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'products');
+      reportAdminError(err, OperationType.WRITE, 'products', 'Gagal menyimpan paket Robux.');
     } finally {
       setSavingProduct(false);
     }
@@ -754,7 +796,7 @@ export function AdminPage() {
       });
       notifyToast(p.isActive ? `${p.name} dinonaktifkan.` : `${p.name} diaktifkan.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `products/${p.id}`);
+      reportAdminError(err, OperationType.UPDATE, `products/${p.id}`, `Gagal mengubah status ${p.name}.`);
     }
   };
 
@@ -763,7 +805,7 @@ export function AdminPage() {
       await deleteDoc(doc(db, 'products', p.id));
       notifyToast(`${p.name} dihapus.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `products/${p.id}`);
+      reportAdminError(err, OperationType.DELETE, `products/${p.id}`, `Gagal menghapus ${p.name}.`);
     }
   };
 
@@ -818,7 +860,7 @@ export function AdminPage() {
       setPromoCodeInput('');
       notifyToast(`Kode promo ${code} berhasil disimpan.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `promos/${code}`);
+      reportAdminError(err, OperationType.WRITE, `promos/${code}`, `Gagal menyimpan kode promo ${code}.`);
     } finally {
       setSavingPromo(false);
     }
@@ -832,7 +874,7 @@ export function AdminPage() {
       });
       notifyToast(p.isActive ? `Promo ${p.code} dinonaktifkan.` : `Promo ${p.code} diaktifkan.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `promos/${p.id}`);
+      reportAdminError(err, OperationType.UPDATE, `promos/${p.id}`, `Gagal mengubah status promo ${p.code}.`);
     }
   };
 
@@ -841,7 +883,7 @@ export function AdminPage() {
       await deleteDoc(doc(db, 'promos', p.id));
       notifyToast(`Promo ${p.code} dihapus.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `promos/${p.id}`);
+      reportAdminError(err, OperationType.DELETE, `promos/${p.id}`, `Gagal menghapus promo ${p.code}.`);
     }
   };
 
@@ -849,7 +891,7 @@ export function AdminPage() {
     try {
       await updateDoc(doc(db, 'notifications', n.id), { isRead: true });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `notifications/${n.id}`);
+      reportAdminError(err, OperationType.UPDATE, `notifications/${n.id}`, 'Gagal menandai notifikasi dibaca.');
     }
   };
 
@@ -869,7 +911,7 @@ export function AdminPage() {
       setAnnMessage('');
       notifyToast('Pengumuman berhasil dikirim ke website pelanggan.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'announcements');
+      reportAdminError(err, OperationType.CREATE, 'announcements', 'Gagal mengirim pengumuman.');
     } finally {
       setSavingAnn(false);
     }
@@ -882,7 +924,7 @@ export function AdminPage() {
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `announcements/${a.id}`);
+      reportAdminError(err, OperationType.UPDATE, `announcements/${a.id}`, 'Gagal mengubah status pengumuman.');
     }
   };
 
@@ -891,7 +933,7 @@ export function AdminPage() {
       await deleteDoc(doc(db, 'announcements', a.id));
       notifyToast('Pengumuman dihapus.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `announcements/${a.id}`);
+      reportAdminError(err, OperationType.DELETE, `announcements/${a.id}`, 'Gagal menghapus pengumuman.');
     }
   };
 
@@ -906,14 +948,20 @@ export function AdminPage() {
     setSavingSettings(true);
     try {
       const previousRate = settings.pricePerRobux || 150;
+      const openHour = normalizeOperatingHour(settingsForm.openHour, 7);
+      const closeHour = normalizeOperatingHour(settingsForm.closeHour, 22);
       await setDoc(doc(db, 'settings', 'store'), {
-        storeName: settingsForm.storeName.trim() || 'ArmetStore',
+        storeName: settingsForm.storeName.trim() || BRAND_NAME,
         whatsappNumber: settingsForm.whatsappNumber.replace(/\D/g, '') || '62895406016635',
         whatsappGroupUrl: settingsForm.whatsappGroupUrl.trim(),
         isOpen: settingsForm.isOpen,
         storeAnnouncement: settingsForm.storeAnnouncement.trim().slice(0, 300),
         midmanFeeInfo: settingsForm.midmanFeeInfo.trim().slice(0, 600),
-        operatingHours: settingsForm.operatingHours.trim().slice(0, 100),
+        operatingHours:
+          settingsForm.operatingHours.trim().slice(0, 100) ||
+          buildOperatingHoursLabel(openHour, closeHour),
+        openHour,
+        closeHour,
         pricePerRobux: parsedRate,
         updatedAt: serverTimestamp(),
       });
@@ -936,7 +984,7 @@ export function AdminPage() {
         notifyToast('Pengaturan toko berhasil disimpan secara real-time.');
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'settings/store');
+      reportAdminError(err, OperationType.WRITE, 'settings/store', 'Gagal menyimpan pengaturan toko.');
     } finally {
       setSavingSettings(false);
     }
@@ -958,7 +1006,7 @@ export function AdminPage() {
         <div className="w-full max-w-md bg-white border border-[#E8DFF5] rounded-2xl p-8">
           <div className="mb-6">
             <Link to="/" className="font-display text-lg font-bold text-[#7C5CBF]">
-              IrmaStore
+              {settings.storeName || BRAND_NAME}
             </Link>
             <h1 className="font-display text-2xl font-bold text-[#221B30] mt-3">
               Admin Dashboard
@@ -1041,7 +1089,7 @@ export function AdminPage() {
 
   const navItems: { id: AdminTab; label: string; icon: typeof LayoutDashboard; badge?: number }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'orders', label: 'Pesanan', icon: ShoppingBag, badge: stats.pending || undefined },
+    { id: 'orders', label: 'Pesanan', icon: ShoppingBag, badge: stats.paid || stats.pending || undefined },
     { id: 'products', label: 'Produk', icon: Package },
     { id: 'promos', label: 'Promo', icon: Tag },
     {
@@ -1057,9 +1105,18 @@ export function AdminPage() {
     <div className="min-h-screen bg-[#FAF9FC] text-[#221B30] flex flex-col lg:flex-row">
       {/* Toast feedback */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 bg-[#221B30] text-white text-sm px-4 py-3 rounded-xl flex items-center gap-2 shadow-lg">
-          <CheckCircle2 className="w-4 h-4 text-[#B296E0]" />
-          <span>{toast}</span>
+        <div
+          className={`fixed bottom-5 right-5 z-50 text-white text-sm px-4 py-3 rounded-xl flex items-center gap-2 shadow-lg max-w-md ${
+            toast.variant === 'error' ? 'bg-[#991B1B]' : 'bg-[#221B30]'
+          }`}
+          role={toast.variant === 'error' ? 'alert' : 'status'}
+        >
+          {toast.variant === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-[#FECACA] shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-[#B296E0] shrink-0" />
+          )}
+          <span>{toast.message}</span>
         </div>
       )}
 
@@ -1068,7 +1125,7 @@ export function AdminPage() {
         <div className="px-6 py-5 border-b border-[#E8DFF5] flex items-center justify-between lg:block">
           <div>
             <Link to="/" className="font-display text-lg font-bold text-[#221B30]">
-              IrmaStore
+              {settings.storeName || BRAND_NAME}
             </Link>
             <p className="text-xs text-[#625874]">Admin Panel</p>
           </div>
@@ -1160,11 +1217,14 @@ export function AdminPage() {
                 <Bell className="w-5 h-5 text-[#543991] shrink-0 mt-0.5" />
                 <div>
                   <p className="text-sm font-bold text-[#221B30]">
-                    Pesanan Baru Masuk: {latestOrderAlert.orderId}
+                    {latestOrderAlert.status === 'Paid'
+                      ? `Pembayaran Diterima (PAID): ${latestOrderAlert.orderId}`
+                      : `Pesanan Baru Masuk: ${latestOrderAlert.orderId}`}
                   </p>
                   <p className="text-xs text-[#403652] mt-0.5">
-                    @{latestOrderAlert.robloxUsername} memesan {latestOrderAlert.robux} Robux (
-                    {formatIDR(latestOrderAlert.price)})
+                    @{latestOrderAlert.robloxUsername}{' '}
+                    {latestOrderAlert.status === 'Paid' ? 'telah melunasi' : 'memesan'}{' '}
+                    {latestOrderAlert.robux} Robux ({formatIDR(latestOrderAlert.price)})
                   </p>
                 </div>
               </div>
@@ -1263,7 +1323,7 @@ export function AdminPage() {
                         setNotifPerm(res);
                         if (res === 'granted') {
                           await showBrowserNotification(
-                            'Notifikasi IrmaStore Aktif',
+                            `Notifikasi ${settings.storeName || BRAND_NAME} Aktif`,
                             'Pesanan baru akan muncul langsung di HP Anda.',
                             { url: '/admin', playSound: true, requireInteraction: true }
                           );
@@ -1280,7 +1340,7 @@ export function AdminPage() {
                       onClick={() => {
                         playOrderAlertSound();
                         void showBrowserNotification(
-                          'Test Notifikasi IrmaStore',
+                          `Test Notifikasi ${settings.storeName || BRAND_NAME}`,
                           'Ini contoh notifikasi pesanan baru yang akan muncul di HP Anda.',
                           { url: '/admin', playSound: true, requireInteraction: true }
                         );
@@ -1293,10 +1353,11 @@ export function AdminPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
                 {[
                   { label: 'Total Pesanan', val: stats.total, color: 'text-[#221B30]' },
                   { label: 'Pending', val: stats.pending, color: 'text-[#92400E]' },
+                  { label: 'Paid (Siap Kirim)', val: stats.paid, color: 'text-[#1E40AF]' },
                   { label: 'Diproses', val: stats.processing, color: 'text-[#543991]' },
                   { label: 'Selesai', val: stats.completed, color: 'text-[#166534]' },
                   { label: 'Dibatalkan', val: stats.cancelled, color: 'text-[#991B1B]' },
@@ -1404,7 +1465,7 @@ export function AdminPage() {
                 </div>
 
                 <div className="flex items-center gap-1 p-1 bg-[#F3EFFA] rounded-lg overflow-x-auto">
-                  {(['ALL', 'Pending', 'Processing', 'Completed', 'Cancelled'] as const).map(
+                  {(['ALL', 'Pending', 'Paid', 'Processing', 'Completed', 'Cancelled'] as const).map(
                     (st) => (
                       <button
                         key={st}
@@ -2107,7 +2168,7 @@ export function AdminPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#403652] mb-1">
-                    Jam Operasional
+                    Label Jam Operasional
                   </label>
                   <input
                     type="text"
@@ -2119,6 +2180,55 @@ export function AdminPage() {
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl bg-[#FAF9FC] border border-[#E8DFF5] p-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#403652] mb-1">
+                    Jam Buka (WIB, 0–23)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={settingsForm.openHour ?? 7}
+                    onChange={(e) => {
+                      const nextOpen = normalizeOperatingHour(e.target.value, 7);
+                      setSettingsForm((prev) => ({
+                        ...prev,
+                        openHour: nextOpen,
+                        operatingHours: buildOperatingHoursLabel(nextOpen, prev.closeHour ?? 22),
+                      }));
+                    }}
+                    className="w-full px-3.5 py-2 rounded-xl border border-[#E8DFF5] bg-white text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#403652] mb-1">
+                    Jam Akhir Aktif (WIB, inklusif 0–23)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={settingsForm.closeHour ?? 22}
+                    onChange={(e) => {
+                      const nextClose = normalizeOperatingHour(e.target.value, 22);
+                      setSettingsForm((prev) => ({
+                        ...prev,
+                        closeHour: nextClose,
+                        operatingHours: buildOperatingHoursLabel(prev.openHour ?? 7, nextClose),
+                      }));
+                    }}
+                    className="w-full px-3.5 py-2 rounded-xl border border-[#E8DFF5] bg-white text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
+                  />
+                </div>
+                <p className="sm:col-span-2 text-[11px] text-[#625874]">
+                  Default <strong>7</strong> s/d <strong>22</strong> berarti jam{' '}
+                  <strong>07.00–22.59 WIB</strong> diproses hari ini,{' '}
+                  <strong>23.00–23.59 WIB</strong> dikirim besok mulai jam 07.00 WIB, dan{' '}
+                  <strong>00.00–06.59 WIB</strong> diproses hari ini mulai jam 07.00 WIB.
+                </p>
               </div>
 
               <div>
@@ -2264,11 +2374,20 @@ export function AdminPage() {
                   }}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
                 >
-                  <option value="Pending">Pending</option>
-                  <option value="Processing">Processing</option>
-                  <option value="Completed">Completed</option>
-                  <option value="Cancelled">Cancelled</option>
+                  {(ALLOWED_ADMIN_ORDER_TRANSITIONS[editingOrder.status] || [editingOrder.status]).map(
+                    (st) => (
+                      <option key={st} value={st}>
+                        {st} — {getStatusLabel(st)}
+                      </option>
+                    )
+                  )}
                 </select>
+                {editingOrder.status === 'Pending' && (
+                  <p className="text-[11px] text-[#92400E] mt-1">
+                    Status Pending tidak bisa langsung diubah ke Completed. Tunggu pembayaran QRIS
+                    terverifikasi otomatis ke Paid, atau batalkan jika diperlukan.
+                  </p>
+                )}
                 {editStatus === 'Completed' && (
                   <p className="text-[11px] text-[#625874] mt-1">
                     Saat disimpan sebagai Completed, pesan selesai akan otomatis dibuka ke WhatsApp

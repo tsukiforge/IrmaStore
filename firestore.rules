@@ -68,7 +68,14 @@ service cloud.firestore {
     }
 
     function isValidOrderStatus(status) {
-      return status in ['Pending', 'Processing', 'Completed', 'Cancelled'];
+      return status in ['Pending', 'Paid', 'Processing', 'Completed', 'Cancelled'];
+    }
+
+    function isAllowedAdminOrderTransition(prevStatus, nextStatus) {
+      return prevStatus == nextStatus ||
+        (prevStatus == 'Pending' && nextStatus == 'Cancelled') ||
+        (prevStatus == 'Paid' && nextStatus in ['Processing', 'Cancelled']) ||
+        (prevStatus == 'Processing' && nextStatus in ['Completed', 'Cancelled']);
     }
 
     function isValidOrder(data, docId) {
@@ -81,6 +88,8 @@ service cloud.firestore {
           'orderId', 'productId', 'productName', 'robux', 'price',
           'promoCode', 'discountAmount',
           'robloxUsername', 'maskedWhatsapp', 'status', 'adminNote',
+          'paymentMethod', 'paymentGateway', 'paymentTransactionId',
+          'qrString', 'qrImageUrl', 'paymentExpiryAt', 'paymentStatusRaw', 'paidAt',
           'createdAt', 'updatedAt'
         ]) &&
         data.orderId is string && data.orderId == docId &&
@@ -138,7 +147,7 @@ service cloud.firestore {
         data.orderId is string && data.orderId.size() <= 32 &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
         data.message is string && data.message.size() >= 2 && data.message.size() <= 300 &&
-        data.type in ['new_order', 'processing', 'completed', 'cancelled', 'announcement'] &&
+        data.type in ['new_order', 'paid', 'processing', 'completed', 'cancelled', 'announcement'] &&
         data.isRead is bool &&
         data.createdAt is timestamp;
     }
@@ -162,7 +171,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'storeName', 'whatsappNumber', 'whatsappGroupUrl',
           'isOpen', 'storeAnnouncement', 'midmanFeeInfo',
-          'operatingHours', 'pricePerRobux', 'updatedAt'
+          'operatingHours', 'openHour', 'closeHour', 'pricePerRobux', 'updatedAt'
         ]) &&
         data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 60 &&
         data.whatsappNumber is string && data.whatsappNumber.size() >= 8 && data.whatsappNumber.size() <= 20 &&
@@ -172,6 +181,8 @@ service cloud.firestore {
         data.storeAnnouncement is string && data.storeAnnouncement.size() <= 300 &&
         data.midmanFeeInfo is string && data.midmanFeeInfo.size() <= 600 &&
         data.operatingHours is string && data.operatingHours.size() <= 100 &&
+        (!('openHour' in data) || (data.openHour is number && data.openHour >= 0 && data.openHour <= 23)) &&
+        (!('closeHour' in data) || (data.closeHour is number && data.closeHour >= 0 && data.closeHour <= 23)) &&
         (!('pricePerRobux' in data) || (data.pricePerRobux is number && data.pricePerRobux >= 10 && data.pricePerRobux <= 10000)) &&
         data.updatedAt is timestamp;
     }
@@ -181,6 +192,46 @@ service cloud.firestore {
         ('pricePerRobux' in get(/databases/$(database)/documents/settings/store).data)
           ? get(/databases/$(database)/documents/settings/store).data.pricePerRobux
           : 150;
+    }
+
+    function calculateServerPromoDiscount(subtotal, promo) {
+      return subtotal < promo.minOrder
+        ? 0
+        : (
+            promo.discountType == 'percent'
+              ? (
+                  promo.maxDiscount > 0 && math.floor((subtotal * promo.discountValue) / 100) > promo.maxDiscount
+                    ? math.min(promo.maxDiscount, subtotal)
+                    : math.min(math.floor((subtotal * promo.discountValue) / 100), subtotal)
+                )
+              : math.min(math.floor(promo.discountValue), subtotal)
+          );
+    }
+
+    function getOrderSubtotal(data) {
+      return data.productId == 'custom-robux'
+        ? data.robux * getPricePerRobux()
+        : get(/databases/$(database)/documents/products/$(data.productId)).data.price;
+    }
+
+    function isValidOrderPromoPricing(data) {
+      let hasPromo = ('promoCode' in data) && data.promoCode != '';
+      let discount = ('discountAmount' in data) ? data.discountAmount : 0;
+      let subtotal = getOrderSubtotal(data);
+      return (!hasPromo && discount == 0 && data.price == subtotal) ||
+        (
+          hasPromo &&
+          exists(/databases/$(database)/documents/promos/$(data.promoCode)) &&
+          get(/databases/$(database)/documents/promos/$(data.promoCode)).data.isActive == true &&
+          (
+            !('targetRobux' in get(/databases/$(database)/documents/promos/$(data.promoCode)).data) ||
+            get(/databases/$(database)/documents/promos/$(data.promoCode)).data.targetRobux.size() == 0 ||
+            data.robux in get(/databases/$(database)/documents/promos/$(data.promoCode)).data.targetRobux
+          ) &&
+          subtotal >= get(/databases/$(database)/documents/promos/$(data.promoCode)).data.minOrder &&
+          discount == calculateServerPromoDiscount(subtotal, get(/databases/$(database)/documents/promos/$(data.promoCode)).data) &&
+          data.price == subtotal - discount
+        );
     }
 
     // ---- Collection Rules ----
@@ -239,43 +290,11 @@ service cloud.firestore {
       allow delete: if isValidId(productId) && isAdmin();
     }
 
-    // 3. Orders (Direct get by Order ID only; no public listing; price verified from Firestore product doc)
+    // 3. Orders (Server-only creation via firebase-admin; direct get by Order ID; strict transition flow)
     match /orders/{orderId} {
       allow get: if isValidId(orderId);
       allow list: if isAdmin();
-      allow create: if isValidId(orderId) &&
-        isValidOrder(incoming(), orderId) &&
-        incoming().status == 'Pending' &&
-        incoming().adminNote == '' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (
-          !('promoCode' in incoming()) || incoming().promoCode == '' ||
-          (
-            exists(/databases/$(database)/documents/promos/$(incoming().promoCode)) &&
-            get(/databases/$(database)/documents/promos/$(incoming().promoCode)).data.isActive == true &&
-            (
-              !('targetRobux' in get(/databases/$(database)/documents/promos/$(incoming().promoCode)).data) ||
-              get(/databases/$(database)/documents/promos/$(incoming().promoCode)).data.targetRobux.size() == 0 ||
-              incoming().robux in get(/databases/$(database)/documents/promos/$(incoming().promoCode)).data.targetRobux
-            )
-          )
-        ) &&
-        (
-          (
-            incoming().productId == 'custom-robux' &&
-            incoming().robux >= 10 &&
-            incoming().robux <= 100000 &&
-            (incoming().price + (('discountAmount' in incoming()) ? incoming().discountAmount : 0)) == incoming().robux * getPricePerRobux()
-          ) ||
-          (
-            exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
-            get(/databases/$(database)/documents/products/$(incoming().productId)).data.isActive == true &&
-            (incoming().price + (('discountAmount' in incoming()) ? incoming().discountAmount : 0)) == get(/databases/$(database)/documents/products/$(incoming().productId)).data.price &&
-            get(/databases/$(database)/documents/products/$(incoming().productId)).data.robux == incoming().robux
-          )
-        ) &&
-        existsAfter(/databases/$(database)/documents/orderPrivate/$(orderId));
+      allow create: if false;
       allow update: if isValidId(orderId) && isAdmin() &&
         isValidOrder(incoming(), orderId) &&
         incoming().orderId == existing().orderId &&
@@ -287,39 +306,28 @@ service cloud.firestore {
         incoming().maskedWhatsapp == existing().maskedWhatsapp &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
+        isAllowedAdminOrderTransition(existing().status, incoming().status) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
       allow delete: if isValidId(orderId) && isAdmin();
     }
 
-    // 4. Split PII: Full Customer WhatsApp Number (admin read only; atomic creation with order)
+    // 4. Split PII: Full Customer WhatsApp Number (server-only create; admin read only)
     match /orderPrivate/{orderId} {
       allow get: if isValidId(orderId) && isAdmin();
       allow list: if isAdmin();
-      allow create: if isValidId(orderId) &&
-        isValidOrderPrivate(incoming(), orderId) &&
-        incoming().createdAt == request.time &&
-        existsAfter(/databases/$(database)/documents/orders/$(orderId));
+      allow create: if false;
       allow update: if false;
       allow delete: if isValidId(orderId) && isAdmin();
     }
 
-    // 5. Notifications (Admin alerts & order-specific status notifications)
+    // 5. Notifications (Admin-only read, list, create; prevents public PII leak & new_order spam)
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId) && (isAdmin() || existing().audience == 'order');
-      allow list: if isAdmin() || resource.data.audience == 'order';
+      allow get: if isValidId(notificationId) && isAdmin();
+      allow list: if isAdmin();
       allow create: if isValidId(notificationId) &&
+        isAdmin() &&
         isValidNotification(incoming()) &&
-        incoming().createdAt == request.time &&
-        (
-          isAdmin() ||
-          (
-            incoming().audience == 'admin' &&
-            incoming().type == 'new_order' &&
-            incoming().isRead == false &&
-            incoming().orderId.size() >= 8 &&
-            existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId))
-          )
-        );
+        incoming().createdAt == request.time;
       allow update: if isValidId(notificationId) && isAdmin() &&
         isValidNotification(incoming()) &&
         incoming().createdAt == existing().createdAt &&

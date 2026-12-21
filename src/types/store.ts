@@ -1,7 +1,8 @@
-export type OrderStatus = 'Pending' | 'Processing' | 'Completed' | 'Cancelled';
+export type OrderStatus = 'Pending' | 'Paid' | 'Processing' | 'Completed' | 'Cancelled';
 
 export type NotificationType =
   | 'new_order'
+  | 'paid'
   | 'processing'
   | 'completed'
   | 'cancelled'
@@ -45,6 +46,14 @@ export interface OrderRecord {
   maskedWhatsapp: string;
   status: OrderStatus;
   adminNote: string;
+  paymentMethod?: string;
+  paymentGateway?: string;
+  paymentTransactionId?: string;
+  qrString?: string | null;
+  qrImageUrl?: string | null;
+  paymentExpiryAt?: string | null;
+  paymentStatusRaw?: string;
+  paidAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -83,21 +92,34 @@ export interface StoreSettings {
   storeAnnouncement: string;
   midmanFeeInfo: string;
   operatingHours: string;
+  openHour?: number;
+  closeHour?: number;
   pricePerRobux?: number;
   updatedAt?: unknown;
 }
 
+export const BRAND_NAME = 'ArmetStore';
 export const DEFAULT_PRICE_PER_ROBUX = 150;
 
+export const ALLOWED_ADMIN_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  Pending: ['Pending', 'Cancelled'],
+  Paid: ['Paid', 'Processing', 'Cancelled'],
+  Processing: ['Processing', 'Completed', 'Cancelled'],
+  Completed: ['Completed'],
+  Cancelled: ['Cancelled'],
+};
+
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
-  storeName: 'ArmetStore',
+  storeName: BRAND_NAME,
   whatsappNumber: '62895406016635',
   whatsappGroupUrl: 'https://chat.whatsapp.com/DsiHHX5C8H5DJYSLkK5ppx?s=cl&p=a&iam=2',
   isOpen: true,
   storeAnnouncement: '',
   midmanFeeInfo:
     'Transaksi Rp10.000 – Rp100.000: Rp3.000\nTransaksi Rp101.000 – Rp300.000: Rp5.000\nTransaksi Rp301.000 – Rp500.000: Rp8.000\nTransaksi di atas Rp500.000: Rp12.000',
-  operatingHours: '09.00 – 22.00 WIB setiap hari',
+  operatingHours: '07.00 – 22.59 WIB setiap hari',
+  openHour: 7,
+  closeHour: 22,
   pricePerRobux: DEFAULT_PRICE_PER_ROBUX,
 };
 

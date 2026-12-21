@@ -1,4 +1,4 @@
-import { VALIDATION_LIMITS } from '../types/store';
+import { BRAND_NAME, VALIDATION_LIMITS } from '../types/store';
 
 export function formatIDR(amount: number): string {
   return `Rp${Math.round(amount).toLocaleString('id-ID')}`;
@@ -27,7 +27,7 @@ export function generateOrderId(): string {
   for (let i = 0; i < bytes.length; i++) {
     rand += chars[bytes[i] % chars.length];
   }
-  return `IRM-${y}${m}${d}-${rand}`;
+  return `ARM-${y}${m}${d}-${rand}`;
 }
 
 export function normalizeWhatsapp(raw: string): string {
@@ -83,7 +83,7 @@ export function buildOrderWhatsAppMessage(params: {
     ? `\nSubtotal   : ${formatIDR(subtotal)}\nPromo      : ${params.promoCode} (-${formatIDR(params.discountAmount || 0)})`
     : '';
 
-  return `*PESANAN BARU — ARMETSTORE*
+  return `*PESANAN BARU — ${BRAND_NAME.toUpperCase()}*
 ────────────────────
 Order ID   : \`${params.orderId}\`
 Produk     : Ready Robux via Username
@@ -95,7 +95,7 @@ Username   : @${cleanUsername}${pricingLines}
 Mohon informasi metode pembayaran dan instruksi selanjutnya.
 
 Terima kasih,
-*ArmetStore*`;
+*${BRAND_NAME}*`;
 }
 
 export function buildOrderWhatsAppUrl(params: {
@@ -151,7 +151,7 @@ export function buildAdminFollowUpUrl(params: {
   const noteLine = params.adminNote?.trim() ? `\nCatatan    : ${params.adminNote.trim()}` : '';
 
   if (params.status === 'Completed' || params.status === 'Selesai') {
-    const msg = `Halo kak, pesanan Robux Anda di *ArmetStore* sudah *SELESAI*!
+    const msg = `Halo kak, pesanan Robux Anda di *${BRAND_NAME}* sudah *SELESAI*!
 ────────────────────
 Order ID   : \`${params.orderId}\`
 Username   : @${cleanUsername}
@@ -160,11 +160,11 @@ Total      : ${formatIDR(params.price)}
 Status     : *Completed (Selesai)*${noteLine}
 ────────────────────
 
-Silakan cek saldo Robux di akun Roblox Anda. Terima kasih sudah order di *ArmetStore*!`;
+Silakan cek saldo Robux di akun Roblox Anda. Terima kasih sudah order di *${BRAND_NAME}*!`;
     return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
   }
 
-  const msg = `Halo kak, berikut pembaruan pesanan Anda di *ArmetStore*:
+  const msg = `Halo kak, berikut pembaruan pesanan Anda di *${BRAND_NAME}*:
 ────────────────────
 Order ID   : \`${params.orderId}\`
 Username   : @${cleanUsername}
@@ -176,7 +176,7 @@ Status     : *${params.status}*${noteLine}
 Ada yang dapat kami bantu terkait pembayaran atau proses pengiriman?
 
 Salam hangat,
-*Admin ArmetStore*`;
+*Admin ${BRAND_NAME}*`;
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
 }
 
@@ -226,7 +226,9 @@ export function formatTimestamp(value: unknown): string {
 export function getStatusLabel(status: string): string {
   switch (status) {
     case 'Pending':
-      return 'Menunggu Konfirmasi';
+      return 'Menunggu Pembayaran';
+    case 'Paid':
+      return 'Sudah Dibayar';
     case 'Processing':
       return 'Sedang Diproses';
     case 'Completed':
@@ -242,6 +244,8 @@ export function getStatusStyle(status: string): string {
   switch (status) {
     case 'Pending':
       return 'bg-[#FEF3C7] text-[#92400E]';
+    case 'Paid':
+      return 'bg-[#DBEAFE] text-[#1E40AF]';
     case 'Processing':
       return 'bg-[#EDE7F8] text-[#543991]';
     case 'Completed':

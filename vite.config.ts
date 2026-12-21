@@ -48,7 +48,7 @@ export default defineConfig(() => {
             {
               name: 'Panel Admin',
               short_name: 'Admin',
-              description: 'Buka dashboard admin IrmaStore',
+              description: 'Buka dashboard admin ArmetStore',
               url: '/admin',
               icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },

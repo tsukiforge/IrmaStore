@@ -25,6 +25,7 @@ import {
   DEFAULT_PRICE_PER_ROBUX,
   DEFAULT_STORE_SETTINGS,
   Product,
+  BRAND_NAME,
   ROBUX_TIERS,
   StoreSettings,
 } from '../types/store';
@@ -855,6 +856,9 @@ export function StorefrontPage() {
         product={selectedProduct}
         storeIsOpen={settings.isOpen}
         adminWhatsapp={settings.whatsappNumber}
+        storeName={settings.storeName || BRAND_NAME}
+        openHour={settings.openHour ?? 7}
+        closeHour={settings.closeHour ?? 22}
         onClose={() => setSelectedProduct(null)}
         onOrderCreated={handleOrderCreated}
       />
@@ -863,6 +867,9 @@ export function StorefrontPage() {
         open={trackerOpen}
         initialOrderId={lastOrderId}
         adminWhatsapp={settings.whatsappNumber}
+        storeName={settings.storeName || BRAND_NAME}
+        openHour={settings.openHour ?? 7}
+        closeHour={settings.closeHour ?? 22}
         onClose={() => setTrackerOpen(false)}
       />
     </div>
