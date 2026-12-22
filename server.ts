@@ -4,11 +4,6 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { extractClientIp, lookupRobloxUsername } from './api/_lib/robloxLookup';
-import {
-  handleCheckPaymentStatus,
-  handleCreatePayment,
-  handlePaymentWebhook,
-} from './api/_lib/paymentService';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,34 +28,6 @@ async function startServer() {
       res.setHeader('Retry-After', String(result.retryAfterSeconds));
     }
     res.setHeader('Cache-Control', result.status === 200 && result.body.exists ? 'public, max-age=60' : 'no-store');
-    res.status(result.status).json(result.body);
-  });
-
-  // Payment QRIS routes (identical logic to Vercel api/payment/* functions)
-  app.post('/api/payment/create', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const clientIp = extractClientIp(
-      req.headers as Record<string, string | string[] | undefined>,
-      req.socket?.remoteAddress
-    );
-    const result = await handleCreatePayment(req.body as Record<string, unknown>, clientIp);
-    res.status(result.status).json(result.body);
-  });
-
-  app.post('/api/payment/webhook', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const result = await handlePaymentWebhook(req.body as Record<string, unknown>);
-    res.status(result.status).json(result.body);
-  });
-
-  app.get('/api/payment/status', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const rawOrderId = typeof req.query.orderId === 'string' ? req.query.orderId : '';
-    const clientIp = extractClientIp(
-      req.headers as Record<string, string | string[] | undefined>,
-      req.socket?.remoteAddress
-    );
-    const result = await handleCheckPaymentStatus(rawOrderId, clientIp);
     res.status(result.status).json(result.body);
   });
 
