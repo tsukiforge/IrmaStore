@@ -5,7 +5,7 @@ interface PageMetaOptions {
   noindex?: boolean;
 }
 
-const DEFAULT_TITLE = 'ArmetStore — Beli Robux via Username & QRIS';
+const DEFAULT_TITLE = 'Beli Robux Murah & Aman via Username | ArmetStore';
 
 export function usePageMeta({ title, noindex = false }: PageMetaOptions) {
   useEffect(() => {

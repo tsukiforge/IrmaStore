@@ -54,7 +54,7 @@ function readSeenIds(): string[] {
 }
 
 export function StorefrontPage() {
-  usePageMeta({ title: 'ArmetStore — Beli Robux via Username & QRIS' });
+  usePageMeta({ title: 'Beli Robux Murah & Aman via Username | ArmetStore' });
   const [products, setProducts] = useState<Product[]>([]);
   const [productsLoading, setProductsLoading] = useState(true);
   const [priceFilter, setPriceFilter] = useState<PriceFilter>('all');
@@ -351,7 +351,7 @@ export function StorefrontPage() {
                 className="font-display font-bold text-[#221B30] tracking-tight leading-[1.12] text-balance"
                 style={{ fontSize: 'clamp(2.25rem, 4.2vw, 3.5rem)' }}
               >
-                ArmetStore — Beli Robux via Username
+                ArmetStore — Beli Robux Murah via Username
               </h1>
               <p className="mt-5 text-base sm:text-lg text-[#625874] leading-relaxed max-w-xl">
                 Cek profil Roblox langsung dari server resmi, lalu bebas pilih: pesan lewat website
