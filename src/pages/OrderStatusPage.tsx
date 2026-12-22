@@ -154,7 +154,12 @@ export function OrderStatusPage() {
         if (prevStatusRef.current && prevStatusRef.current !== data.status) {
           void showBrowserNotification(
             `Status Pesanan ${data.orderId}`,
-            `Status berubah menjadi: ${getStatusLabel(data.status)}`
+            `Status berubah menjadi: ${getStatusLabel(data.status)}`,
+            {
+              url: `/pesanan/${encodeURIComponent(data.orderId)}`,
+              tag: `order-status-${data.orderId}-${data.status}`,
+              playSound: true,
+            }
           );
         }
         prevStatusRef.current = data.status;

@@ -34,6 +34,7 @@ import {
 } from '../utils/format';
 import { getOperationalScheduleNotice } from '../utils/operationalHours';
 import { usePageMeta } from '../hooks/usePageMeta';
+import { SITE_URL } from '../config/site';
 
 interface RobloxProfile {
   exists: boolean;
@@ -241,7 +242,11 @@ export function OrderPage() {
     setAvatarFailed(false);
     setConfirmUnverifiedUsername(false);
     try {
-      const res = await fetch(`/api/roblox/lookup?username=${encodeURIComponent(clean)}`, {
+      const apiBase =
+        typeof window !== 'undefined' && window.location.hostname === 'www.armetstoreeee.my.id'
+          ? SITE_URL
+          : '';
+      const res = await fetch(`${apiBase}/api/roblox/lookup?username=${encodeURIComponent(clean)}`, {
         signal: controller.signal,
       });
       const contentType = res.headers.get('content-type') || '';

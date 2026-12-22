@@ -166,6 +166,7 @@ export function StorefrontPage() {
             setLiveToast(latest);
             void showBrowserNotification(latest.title, latest.message, {
               url: '/',
+              tag: `announcement-${latest.id}`,
               playSound: true,
             });
           }

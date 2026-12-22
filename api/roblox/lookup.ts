@@ -11,9 +11,34 @@ interface ResLike {
   setHeader: (name: string, value: string) => void;
   status: (code: number) => ResLike;
   json: (body: unknown) => void;
+  end?: () => void;
 }
 
+const ALLOWED_ORIGINS = new Set([
+  'https://armetstoreeee.my.id',
+  'https://www.armetstoreeee.my.id',
+]);
+
 export default async function handler(req: ReqLike, res: ResLike) {
+  const originHeader = req.headers?.origin;
+  const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
+  if (typeof origin === 'string' && ALLOWED_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Vary', 'Origin');
+  }
+
+  if (req.method === 'OPTIONS') {
+    const r = res.status(204);
+    if (typeof r.end === 'function') {
+      r.end();
+    } else {
+      r.json({});
+    }
+    return;
+  }
+
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   if (req.method && req.method !== 'GET') {

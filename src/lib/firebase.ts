@@ -213,7 +213,12 @@ async function getActiveServiceWorkerRegistration(
 export async function showBrowserNotification(
   title: string,
   body: string,
-  options?: { url?: string; playSound?: boolean; requireInteraction?: boolean }
+  options?: {
+    url?: string;
+    tag?: string;
+    playSound?: boolean;
+    requireInteraction?: boolean;
+  }
 ): Promise<boolean> {
   if (options?.playSound) {
     playOrderAlertSound();
@@ -222,15 +227,17 @@ export async function showBrowserNotification(
     return false;
   }
 
+  const targetUrl = options?.url || '/';
   const notifOptions: NotificationOptions & { vibrate?: number[]; data?: { url: string } } = {
     body,
+    lang: 'id',
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
-    tag: `armetstore-${Date.now()}`,
+    tag: options?.tag || `armetstore-${Date.now()}`,
     renotify: true,
     requireInteraction: Boolean(options?.requireInteraction),
     vibrate: [200, 90, 200],
-    data: { url: options?.url || '/admin' },
+    data: { url: targetUrl },
   } as NotificationOptions & { vibrate?: number[]; data?: { url: string }; renotify?: boolean };
 
   // Prefer Service Worker notification so alerts appear reliably on mobile Android PWAs,
@@ -246,7 +253,19 @@ export async function showBrowserNotification(
   }
 
   try {
-    new Notification(title, notifOptions);
+    const notif = new Notification(title, notifOptions);
+    notif.onclick = () => {
+      try {
+        window.focus();
+        const parsed = new URL(targetUrl, window.location.origin);
+        if (parsed.origin === window.location.origin && window.location.href !== parsed.href) {
+          window.location.href = parsed.href;
+        }
+      } catch {
+        // Ignore navigation errors
+      }
+      notif.close();
+    };
     return true;
   } catch {
     return false;

@@ -15,10 +15,13 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'ArmetStore — Robux via Username',
+          lang: 'id',
+          dir: 'ltr',
+          name: 'ArmetStore — Beli Robux via Username & QRIS',
           short_name: 'ArmetStore',
           description:
-            'Toko digital Robux via Username dengan cek profil Roblox real-time dan notifikasi pesanan.',
+            'Beli Robux via username di ArmetStore. Bayar lewat QRIS, konfirmasi via WhatsApp admin. Proses pukul 07.00–23.00 WIB.',
+          categories: ['shopping'],
           theme_color: '#7C5CBF',
           background_color: '#FAF9FC',
           display: 'standalone',
@@ -46,6 +49,13 @@ export default defineConfig(() => {
           ],
           shortcuts: [
             {
+              name: 'Cek Pesanan',
+              short_name: 'Pesanan',
+              description: 'Lacak status pesanan dan kirim bukti WhatsApp',
+              url: '/pesanan',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
               name: 'Panel Admin',
               short_name: 'Admin',
               description: 'Buka dashboard admin ArmetStore',
@@ -55,8 +65,13 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
+          importScripts: ['/sw-notifications.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/assets/aistudio/**', 'googlea2565c3f37126c92.html'],
           navigateFallbackDenylist: [
             /^\/api\//,
             /^\/__\//,

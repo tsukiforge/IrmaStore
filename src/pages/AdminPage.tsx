@@ -305,7 +305,12 @@ export function AdminPage() {
             void showBrowserNotification(
               `PERLU REVIEW MANUAL — ${revOrder.orderId}`,
               `Pembayaran masuk setelah order Cancelled (@${revOrder.robloxUsername}, ${formatIDR(revOrder.price)}).`,
-              { url: '/admin', playSound: true, requireInteraction: true }
+              {
+                url: '/admin',
+                tag: `admin-review-${revOrder.orderId}`,
+                playSound: true,
+                requireInteraction: true,
+              }
             );
             notifyToast(`Perlu review manual: ${revOrder.orderId} (settlement setelah Cancelled)`, 'error');
           } else if (newlyPaid.length > 0) {
@@ -314,7 +319,12 @@ export function AdminPage() {
             void showBrowserNotification(
               `Pembayaran Diterima (PAID) — ${BRAND_NAME}!`,
               `@${paidOrder.robloxUsername} sudah melunasi ${paidOrder.robux} Robux (${formatIDR(paidOrder.price)}) · ${paidOrder.orderId}`,
-              { url: '/admin', playSound: true, requireInteraction: true }
+              {
+                url: '/admin',
+                tag: `admin-paid-${paidOrder.orderId}`,
+                playSound: true,
+                requireInteraction: true,
+              }
             );
             notifyToast(`Pembayaran QRIS diterima: ${paidOrder.orderId} (siap dikirim!)`);
           } else if (newOrders.length > 0) {
@@ -323,7 +333,12 @@ export function AdminPage() {
             void showBrowserNotification(
               `Pesanan Baru ${BRAND_NAME}!`,
               `${first.robloxUsername} memesan ${first.robux} Robux (${formatIDR(first.price)}) · ${first.orderId}`,
-              { url: '/admin', playSound: true, requireInteraction: true }
+              {
+                url: '/admin',
+                tag: `admin-order-${first.orderId}`,
+                playSound: true,
+                requireInteraction: true,
+              }
             );
             notifyToast(`Pesanan baru masuk: ${first.orderId}`);
           }
@@ -1387,10 +1402,19 @@ export function AdminPage() {
                         const res = await requestNotificationPermission();
                         setNotifPerm(res);
                         if (res === 'granted') {
+                          const displayBrand =
+                            !settings.storeName || settings.storeName === 'IrmaStore'
+                              ? BRAND_NAME
+                              : settings.storeName;
                           await showBrowserNotification(
-                            `Notifikasi ${settings.storeName || BRAND_NAME} Aktif`,
-                            'Pesanan baru akan muncul langsung di HP Anda.',
-                            { url: '/admin', playSound: true, requireInteraction: true }
+                            `Notifikasi ${displayBrand} Aktif`,
+                            'Pesanan baru akan muncul langsung di HP Anda saat halaman admin atau PWA aktif.',
+                            {
+                              url: '/admin',
+                              tag: 'admin-notif-enabled',
+                              playSound: true,
+                              requireInteraction: true,
+                            }
                           );
                         }
                       }}
@@ -1404,10 +1428,19 @@ export function AdminPage() {
                       type="button"
                       onClick={() => {
                         playOrderAlertSound();
+                        const displayBrand =
+                          !settings.storeName || settings.storeName === 'IrmaStore'
+                            ? BRAND_NAME
+                            : settings.storeName;
                         void showBrowserNotification(
-                          `Test Notifikasi ${settings.storeName || BRAND_NAME}`,
+                          `Test Notifikasi ${displayBrand}`,
                           'Ini contoh notifikasi pesanan baru yang akan muncul di HP Anda.',
-                          { url: '/admin', playSound: true, requireInteraction: true }
+                          {
+                            url: '/admin',
+                            tag: 'admin-notif-test',
+                            playSound: true,
+                            requireInteraction: true,
+                          }
                         );
                       }}
                       className="px-3.5 py-2 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-xs font-medium text-[#543991] hover:bg-[#F3EFFA] transition-colors cursor-pointer"
