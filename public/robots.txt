@@ -3,3 +3,4 @@ Allow: /
 Disallow: /api/
 
 Sitemap: https://armetstoreeee.my.id/sitemap.xml
+Sitemap: https://sitemap.armetstoreeee.my.id/sitemap.xml
