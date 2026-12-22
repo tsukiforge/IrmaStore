@@ -354,8 +354,8 @@ export function StorefrontPage() {
                 ArmetStore — Beli Robux Murah via Username
               </h1>
               <p className="mt-5 text-base sm:text-lg text-[#625874] leading-relaxed max-w-xl">
-                Cek profil Roblox langsung dari server resmi, lalu bebas pilih: pesan lewat website
-                agar tercatat otomatis atau langsung chat admin di WhatsApp.
+                Top up Robux murah via username dengan cek profil Roblox langsung dari server resmi.
+                Pilih paket Robux, pesan lewat website agar tercatat otomatis, atau chat admin di WhatsApp.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-4">
