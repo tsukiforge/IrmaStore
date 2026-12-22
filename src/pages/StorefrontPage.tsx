@@ -304,12 +304,12 @@ export function StorefrontPage() {
     : settings.storeAnnouncement.trim();
 
   return (
-    <div className="min-h-screen bg-[#FAF9FC] text-[#221B30] flex flex-col">
+    <div className="min-h-screen bg-[#FAF9FC] text-[#221B30] flex flex-col overflow-x-clip">
       {/* Slim optional announcement bar */}
       {bannerText && !bannerDismissed && (
-        <div className="bg-[#EDE7F8] border-b border-[#E0D4F2] px-5 py-2 text-xs text-[#403652]">
-          <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-4">
-            <p className="truncate">{bannerText}</p>
+        <div className="bg-[#EDE7F8] border-b border-[#E0D4F2] px-4 sm:px-5 py-2 text-xs text-[#403652]">
+          <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-3">
+            <p className="truncate min-w-0">{bannerText}</p>
             <button
               type="button"
               onClick={() => setBannerDismissed(true)}
@@ -398,8 +398,8 @@ export function StorefrontPage() {
 
         {/* Custom Robux Calculator */}
         <section id="custom" className="max-w-[1200px] mx-auto px-5 sm:px-8 pb-14">
-          <div className="bg-white border border-[#E8DFF5] rounded-2xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-6 space-y-3">
+          <div className="bg-white border border-[#E8DFF5] rounded-2xl p-4 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
+            <div className="lg:col-span-6 space-y-3 min-w-0">
               <p className="text-sm font-medium text-[#7C5CBF]">Kalkulator Custom Robux</p>
               <h2 className="font-display text-2xl font-bold text-[#221B30] tracking-tight">
                 Mau beli jumlah bebas? Hitung otomatis di sini.
@@ -451,10 +451,10 @@ export function StorefrontPage() {
                 />
               </div>
 
-              <div className="flex items-baseline justify-between pt-2 border-t border-[#E8DFF5]">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 pt-2 border-t border-[#E8DFF5]">
                 <span className="text-sm text-[#625874]">Estimasi Total</span>
-                <div className="text-right">
-                  <span className="font-mono text-2xl font-bold text-[#7C5CBF] tabular-nums block">
+                <div className="text-right min-w-0">
+                  <span className="font-mono text-xl sm:text-2xl font-bold text-[#7C5CBF] tabular-nums block">
                     {isMalaysiaView ? formatMYR(customPrice) : formatIDR(customPrice)}
                   </span>
                   <span className="text-[11px] font-mono text-[#877D99] tabular-nums">
@@ -488,7 +488,7 @@ export function StorefrontPage() {
             </div>
 
             {catalogProducts.length > 0 && (
-              <div className="flex items-center gap-1 p-1 bg-[#F3EFFA] rounded-lg overflow-x-auto">
+              <div className="flex items-center gap-1 p-1 bg-[#F3EFFA] rounded-lg overflow-x-auto max-w-full">
                 {(
                   [
                     { id: 'all', label: 'Semua' },
@@ -534,11 +534,11 @@ export function StorefrontPage() {
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
               {filteredProducts.map((product, idx) => (
                 <article
                   key={`${product.id}-${product.robux}-${idx}`}
-                  className="group bg-white rounded-2xl border border-[#E8DFF5] overflow-hidden flex flex-col transition-transform duration-200 hover:-translate-y-0.5"
+                  className="group bg-white rounded-2xl border border-[#E8DFF5] overflow-hidden flex flex-col min-w-0 transition-transform duration-200 hover:-translate-y-0.5"
                 >
                   <div className="aspect-[16/9] bg-[#F3EFFA] overflow-hidden">
                     {!packImgFailed ? (
@@ -558,7 +558,7 @@ export function StorefrontPage() {
                     )}
                   </div>
 
-                  <div className="p-4 flex flex-col flex-1">
+                  <div className="p-3.5 sm:p-4 flex flex-col flex-1 min-w-0">
                     <h3 className="font-display text-base sm:text-lg font-bold text-[#221B30] tabular-nums">
                       {product.robux}R
                     </h3>

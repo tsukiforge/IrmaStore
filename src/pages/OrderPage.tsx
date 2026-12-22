@@ -535,7 +535,7 @@ export function OrderPage() {
     <div className="min-h-screen bg-[#FAF9FC] text-[#221B30] flex flex-col">
       {/* Mobile-first sticky top bar */}
       <header className="sticky top-0 z-40 bg-[#FAF9FC]/95 backdrop-blur-md border-b border-[#E8DFF5]">
-        <div className="max-w-lg mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+        <div className="max-w-lg lg:max-w-[980px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
           <Link
             to="/"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-[#403652] hover:text-[#221B30] py-1.5 pr-2 -ml-1 rounded-lg hover:bg-[#F3EFFA] transition-colors shrink-0"
@@ -555,7 +555,7 @@ export function OrderPage() {
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-lg mx-auto px-4 sm:px-6 py-5 sm:py-8">
+      <main className="flex-1 w-full max-w-lg lg:max-w-[980px] mx-auto px-4 sm:px-6 py-5 sm:py-8">
         {productLoading ? (
           <div className="bg-white border border-[#E8DFF5] rounded-2xl p-6 space-y-4 animate-pulse">
             <div className="h-5 w-1/3 rounded bg-[#F3EFFA]" />
@@ -638,20 +638,23 @@ export function OrderPage() {
             </Link>
           </div>
         ) : (
-          <div className="bg-white border border-[#E8DFF5] rounded-2xl p-4 sm:p-6">
-            {/* Heading + Package Summary */}
-            <div className="pb-4 mb-5 border-b border-[#E8DFF5] flex items-start justify-between gap-3">
+          <form
+            onSubmit={handleSubmit}
+            className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 lg:gap-6 items-start"
+          >
+            {/* Mobile compact Package Summary (shown above form on small screens) */}
+            <div className="lg:hidden bg-white border border-[#E8DFF5] rounded-2xl p-4 flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-[#7C5CBF]">
                   {isCustomRoute ? 'Nominal Custom' : 'Paket Dipilih'}
                 </p>
-                <h1 className="font-display text-lg sm:text-xl font-bold text-[#221B30] mt-0.5 tabular-nums break-words">
+                <h1 className="font-display text-lg font-bold text-[#221B30] mt-0.5 tabular-nums break-words">
                   {product.robux.toLocaleString('id-ID')} Robux
                 </h1>
               </div>
               <div className="text-right shrink-0">
                 <p className="text-xs text-[#625874]">Harga</p>
-                <p className="font-mono text-lg sm:text-xl font-bold text-[#7C5CBF] tabular-nums">
+                <p className="font-mono text-lg font-bold text-[#7C5CBF] tabular-nums">
                   {formatIDR(product.price)}
                 </p>
                 <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
@@ -660,7 +663,8 @@ export function OrderPage() {
               </div>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-5">
+            {/* Left Column: Customer Order Form Inputs */}
+            <div className="lg:col-span-7 bg-white border border-[#E8DFF5] rounded-2xl p-4 sm:p-6 space-y-5 min-w-0">
               {!storeIsOpen && (
                 <div className="flex items-start gap-2.5 rounded-xl bg-[#FEF3C7] p-3.5 text-xs text-[#92400E]">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -846,6 +850,30 @@ export function OrderPage() {
                 )}
                 {promoError && <p className="mt-1.5 text-xs text-[#991B1B]">{promoError}</p>}
               </div>
+            </div>
+
+            {/* Right Column: Sticky Summary, WIB Notice & Submit Actions on Desktop */}
+            <div className="lg:col-span-5 lg:sticky lg:top-20 bg-white border border-[#E8DFF5] rounded-2xl p-4 sm:p-6 space-y-4 min-w-0">
+              {/* Desktop Package Summary Header */}
+              <div className="hidden lg:flex items-start justify-between gap-3 pb-4 border-b border-[#E8DFF5]">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[#7C5CBF]">
+                    {isCustomRoute ? 'Nominal Custom' : 'Paket Dipilih'}
+                  </p>
+                  <p className="font-display text-xl font-bold text-[#221B30] mt-0.5 tabular-nums break-words">
+                    {product.robux.toLocaleString('id-ID')} Robux
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-xs text-[#625874]">Harga</p>
+                  <p className="font-mono text-xl font-bold text-[#7C5CBF] tabular-nums">
+                    {formatIDR(product.price)}
+                  </p>
+                  <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
+                    ≈ {formatMYR(product.price)} (MYR)
+                  </p>
+                </div>
+              </div>
 
               {/* Operational Hours Notice (WIB / Asia/Jakarta) before Pay button */}
               <div
@@ -871,7 +899,7 @@ export function OrderPage() {
                 </div>
               )}
 
-              <div className="pt-2 space-y-2.5">
+              <div className="space-y-2.5">
                 {discountAmount > 0 && (
                   <div className="flex items-center justify-between text-xs text-[#625874] gap-2">
                     <span className="truncate">Diskon ({appliedPromo?.code})</span>
@@ -881,7 +909,7 @@ export function OrderPage() {
                   </div>
                 )}
                 <div className="flex items-center justify-between text-sm gap-2">
-                  <span className="text-[#625874]">Total otomatis</span>
+                  <span className="text-[#625874]">Total bayar</span>
                   <div className="text-right shrink-0">
                     <span className="font-mono text-base font-bold text-[#221B30] tabular-nums block">
                       {formatIDR(finalPrice)}
@@ -911,8 +939,8 @@ export function OrderPage() {
                   <span>Order Manual via WhatsApp</span>
                 </a>
               </div>
-            </form>
-          </div>
+            </div>
+          </form>
         )}
       </main>
     </div>

@@ -66,7 +66,7 @@ export function Navbar({
 
   return (
     <header className="sticky top-0 z-40 bg-[#FAF9FC]/90 backdrop-blur-md border-b border-[#E8DFF5]">
-      <div className="max-w-[1200px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-2 sm:gap-8">
         {/* Zone 1: Single wordmark */}
         <a
           href="#home"
@@ -89,7 +89,7 @@ export function Navbar({
         </nav>
 
         {/* Zone 3: Notification bell + primary action */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           <div className="relative" ref={bellRef}>
             <button
               type="button"
@@ -106,7 +106,7 @@ export function Navbar({
             </button>
 
             {bellOpen && (
-              <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-[#E8DFF5] rounded-2xl shadow-lg overflow-hidden z-50">
+              <div className="fixed inset-x-3 top-[68px] sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96 bg-white border border-[#E8DFF5] rounded-2xl shadow-lg overflow-hidden z-50">
                 <div className="px-4 py-3 border-b border-[#E8DFF5] flex items-center justify-between gap-2">
                   <h3 className="font-display text-sm font-bold text-[#221B30]">
                     Pemberitahuan Toko
