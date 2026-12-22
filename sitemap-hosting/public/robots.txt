@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://sitemap.armetstoreeee.my.id/sitemap.xml
