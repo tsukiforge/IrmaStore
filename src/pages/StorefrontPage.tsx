@@ -31,6 +31,7 @@ import {
 import { formatIDR, formatMYR, formatWhatsappForUrl } from '../utils/format';
 import { Navbar } from '../components/Navbar';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { INSTAGRAM_URL } from '../config/site';
 
 const HERO_IMAGE = '/src/assets/images/hero_irmastore_1797229170814.jpg';
 const COMMUNITY_IMAGE = '/src/assets/images/community_banner_1797229170825.jpg';
@@ -688,7 +689,7 @@ export function StorefrontPage() {
               <p className="mt-3 text-sm text-[#625874] leading-relaxed">
                 Dapatkan info restock, update harga, dan kode promo terbaru di{' '}
                 <a
-                  href="https://www.instagram.com/armettstore/"
+                  href={INSTAGRAM_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-semibold text-[#7C5CBF] hover:underline"
@@ -708,7 +709,7 @@ export function StorefrontPage() {
                   <ExternalLink className="w-4 h-4" />
                 </a>
                 <a
-                  href="https://www.instagram.com/armettstore/"
+                  href={INSTAGRAM_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-[#403652] text-sm font-medium hover:bg-[#F3EFFA] hover:text-[#221B30] transition-colors whitespace-nowrap"
@@ -778,7 +779,7 @@ export function StorefrontPage() {
               Komunitas
             </a>
             <a
-              href="https://www.instagram.com/armettstore/"
+              href={INSTAGRAM_URL}
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-[#221B30] transition-colors"

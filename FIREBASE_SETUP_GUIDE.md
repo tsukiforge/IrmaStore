@@ -1,6 +1,6 @@
-# Panduan Konfigurasi Firebase — IrmaStore
+# Panduan Konfigurasi Firebase — ArmetStore
 
-IrmaStore sudah terhubung ke project Firebase **`server-ba906`** menggunakan konfigurasi yang di-provision otomatis di `firebase-applet-config.json`.
+ArmetStore sudah terhubung ke project Firebase **`server-ba906`** menggunakan konfigurasi yang di-provision otomatis di `firebase-applet-config.json`.
 
 ## 1. Login Admin (Google & Email/Password)
 - **Login Google** sudah aktif secara default dan dapat langsung digunakan di halaman `/admin`.
@@ -37,5 +37,12 @@ Setelah login pertama kali di `/admin`, buka tab **Produk** lalu klik tombol **"
 - 400 Robux = Rp58.000
 - 500 Robux = Rp72.500
 
-## 5. Notifikasi Browser & FCM (Opsional)
-IrmaStore sudah menyediakan notifikasi real-time di dalam aplikasi dan dukungan izin Web Notification browser. Untuk push notification latar belakang penuh (FCM), tambahkan Web Push Certificate VAPID key pada Firebase Console → Project Settings → Cloud Messaging, lalu isi `VITE_FIREBASE_VAPID_KEY` saat deploy mandiri.
+## 5. Authorized Domains untuk Domain Produksi
+Agar login Google Admin berjalan di domain baru:
+1. Buka **Firebase Console → Authentication → Settings → Authorized domains**
+2. Tambahkan:
+   - `armetstoreeee.my.id`
+   - `www.armetstoreeee.my.id`
+
+## 6. Notifikasi Browser & FCM (Opsional)
+ArmetStore sudah menyediakan notifikasi real-time di dalam aplikasi dan dukungan izin Web Notification browser. Untuk push notification latar belakang penuh (FCM), tambahkan Web Push Certificate VAPID key pada Firebase Console → Project Settings → Cloud Messaging, lalu isi `VITE_FIREBASE_VAPID_KEY` saat deploy mandiri.
