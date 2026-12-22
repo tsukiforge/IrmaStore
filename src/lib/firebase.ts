@@ -21,11 +21,17 @@ const localConfigModules = import.meta.glob<{ default: LocalFirebaseConfig }>(
 const localConfig: LocalFirebaseConfig =
   Object.values(localConfigModules)[0]?.default ?? {};
 
+// Production auth must stay on the custom site domain. Vercel's /__/auth proxy
+// forwards the Firebase helper requests transparently to the Firebase project.
+const authDomain = import.meta.env.PROD
+  ? 'armetstoreeee.my.id'
+  : import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'server-ba906.firebaseapp.com';
+
 const firebaseConfig = {
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || localConfig.projectId || '',
   appId: import.meta.env.VITE_FIREBASE_APP_ID || localConfig.appId || '',
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || localConfig.apiKey || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'armetstoreeee.my.id',
+  authDomain,
   firestoreDatabaseId:
     import.meta.env.VITE_FIREBASE_DATABASE_ID || localConfig.firestoreDatabaseId || '',
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || localConfig.storageBucket || '',
