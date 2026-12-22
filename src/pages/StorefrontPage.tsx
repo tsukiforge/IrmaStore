@@ -32,6 +32,7 @@ import { formatIDR, formatMYR, formatWhatsappForUrl } from '../utils/format';
 import { Navbar } from '../components/Navbar';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { INSTAGRAM_URL } from '../config/site';
+import { usePageMeta } from '../hooks/usePageMeta';
 
 const HERO_IMAGE = '/src/assets/images/hero_irmastore_1797229170814.jpg';
 const COMMUNITY_IMAGE = '/src/assets/images/community_banner_1797229170825.jpg';
@@ -53,6 +54,7 @@ function readSeenIds(): string[] {
 }
 
 export function StorefrontPage() {
+  usePageMeta({ title: 'ArmetStore — Beli Robux via Username & QRIS' });
   const [products, setProducts] = useState<Product[]>([]);
   const [productsLoading, setProductsLoading] = useState(true);
   const [priceFilter, setPriceFilter] = useState<PriceFilter>('all');
@@ -348,7 +350,7 @@ export function StorefrontPage() {
                 className="font-display font-bold text-[#221B30] tracking-tight leading-[1.12] text-balance"
                 style={{ fontSize: 'clamp(2.25rem, 4.2vw, 3.5rem)' }}
               >
-                Beli Robux praktis dengan harga real-time.
+                ArmetStore — Beli Robux via Username
               </h1>
               <p className="mt-5 text-base sm:text-lg text-[#625874] leading-relaxed max-w-xl">
                 Cek profil Roblox langsung dari server resmi, lalu bebas pilih: pesan lewat website
@@ -719,6 +721,45 @@ export function StorefrontPage() {
                 </a>
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* Visible FAQ Section (factual only, no JSON-LD Product/Review/rating) */}
+        <section id="faq" className="max-w-[1200px] mx-auto px-5 sm:px-8 pb-16 sm:pb-20">
+          <div className="max-w-xl mb-8">
+            <p className="text-sm font-medium text-[#7C5CBF] mb-2">Pertanyaan Umum</p>
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#221B30] tracking-tight">
+              FAQ seputar order &amp; proses Robux
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+            {[
+              {
+                q: 'Bagaimana cara order Robux di ArmetStore?',
+                a: 'Pilih paket 10R–2000R atau masukkan jumlah custom, isi username Roblox dan nomor WhatsApp pada halaman pemesanan. Pastikan profil akun Roblox yang muncul sudah benar sebelum mengirim pesanan.',
+              },
+              {
+                q: 'Bagaimana cara bayar dan konfirmasi?',
+                a: 'Setelah pesanan tercatat dan mendapat Order ID unik, lanjutkan pembayaran lewat QRIS sesuai arahan admin lalu kirim konfirmasi pesanan ke WhatsApp admin agar segera dicek dan diproses.',
+              },
+              {
+                q: 'Kapan jam proses pengiriman Robux?',
+                a: 'Pesanan diterima 24 jam. Pengiriman diproses setiap hari pukul 07.00–22.59 WIB. Pesanan pukul 23.00–23.59 WIB dikirim besok mulai jam 07.00 WIB, dan pukul 00.00–06.59 WIB diproses hari itu mulai jam 07.00 WIB.',
+              },
+              {
+                q: 'Apakah akun Roblox saya aman? Perlu password?',
+                a: 'Tidak pernah. ArmetStore hanya memerlukan username Roblox (@username), tanpa password, tanpa email, dan tanpa cookie akun. Pengiriman dilakukan manual oleh admin setelah pembayaran terverifikasi.',
+              },
+            ].map((item) => (
+              <div
+                key={item.q}
+                className="bg-white border border-[#E8DFF5] rounded-2xl p-5 sm:p-6 space-y-2"
+              >
+                <h3 className="font-display text-base font-bold text-[#221B30]">{item.q}</h3>
+                <p className="text-sm text-[#625874] leading-relaxed">{item.a}</p>
+              </div>
+            ))}
           </div>
         </section>
 

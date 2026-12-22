@@ -33,6 +33,7 @@ import {
   validateWhatsappInput,
 } from '../utils/format';
 import { getOperationalScheduleNotice } from '../utils/operationalHours';
+import { usePageMeta } from '../hooks/usePageMeta';
 
 interface RobloxProfile {
   exists: boolean;
@@ -170,6 +171,13 @@ export function OrderPage() {
         }
       : null
     : firestoreProduct;
+
+  const packageTitleLabel = product
+    ? product.name
+    : parsedCustomRobux !== null
+      ? `${parsedCustomRobux.toLocaleString('id-ID')} Robux`
+      : 'Paket Robux';
+  usePageMeta({ title: `Pesan ${packageTitleLabel} — ArmetStore`, noindex: true });
 
   const storeName =
     !settings.storeName || settings.storeName === 'IrmaStore' ? BRAND_NAME : settings.storeName;

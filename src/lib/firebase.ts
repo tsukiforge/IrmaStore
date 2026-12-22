@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, User } from 'firebase/auth';
-import { doc, getDoc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDoc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 
 interface LocalFirebaseConfig {
   projectId?: string;
@@ -36,10 +36,12 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 
-// Explicitly bind to the provisioned Firestore database ID
+// Explicitly bind to the provisioned Firestore database ID and force long-polling in browsers
+// so proxied/iframe networks that buffer streaming WebChannel responses don't time out after 10s.
+const firestoreSettings = typeof window !== 'undefined' ? { experimentalForceLongPolling: true } : {};
 export const db = firebaseConfig.firestoreDatabaseId
-  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-  : getFirestore(app);
+  ? initializeFirestore(app, firestoreSettings, firebaseConfig.firestoreDatabaseId)
+  : initializeFirestore(app, firestoreSettings);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export { app, firebaseConfig };
@@ -117,11 +119,17 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
+  if (!firebaseConfig.projectId || !firebaseConfig.appId || !firebaseConfig.apiKey) {
+    console.error('Please check your Firebase configuration.');
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn(
+        'Firestore is temporarily unreachable (offline/timeout). Retrying automatically when connection stabilizes.'
+      );
     }
   }
 }

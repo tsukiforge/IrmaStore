@@ -81,10 +81,12 @@ import {
   buildOperatingHoursLabel,
   normalizeOperatingHour,
 } from '../utils/operationalHours';
+import { usePageMeta } from '../hooks/usePageMeta';
 
 type AdminTab = 'dashboard' | 'orders' | 'products' | 'promos' | 'notifications' | 'settings';
 
 export function AdminPage() {
+  usePageMeta({ title: 'Panel Admin — ArmetStore', noindex: true });
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isAdminVerified, setIsAdminVerified] = useState(false);

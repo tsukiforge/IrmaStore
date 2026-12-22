@@ -44,6 +44,7 @@ import {
   hasPaidWaRedirected,
   markPaidWaRedirected,
 } from '../utils/operationalHours';
+import { usePageMeta } from '../hooks/usePageMeta';
 
 function formatCountdown(remainingMs: number): string {
   const totalSec = Math.max(0, Math.floor(remainingMs / 1000));
@@ -53,6 +54,7 @@ function formatCountdown(remainingMs: number): string {
 }
 
 export function OrderStatusPage() {
+  usePageMeta({ title: 'Status Pesanan — ArmetStore', noindex: true });
   const { orderId: routeOrderId } = useParams<{ orderId?: string }>();
   const navigate = useNavigate();
   const location = useLocation();
