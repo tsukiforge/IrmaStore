@@ -25,7 +25,7 @@ const firebaseConfig = {
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || localConfig.projectId || '',
   appId: import.meta.env.VITE_FIREBASE_APP_ID || localConfig.appId || '',
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || localConfig.apiKey || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || localConfig.authDomain || '',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'armetstoreeee.my.id',
   firestoreDatabaseId:
     import.meta.env.VITE_FIREBASE_DATABASE_ID || localConfig.firestoreDatabaseId || '',
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || localConfig.storageBucket || '',
