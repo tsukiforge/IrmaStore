@@ -178,10 +178,14 @@ export function OrderPage() {
     : parsedCustomRobux !== null
       ? `${parsedCustomRobux.toLocaleString('id-ID')} Robux`
       : 'Paket Robux';
-  usePageMeta({ title: `Pesan ${packageTitleLabel} — ArmetStore`, noindex: true });
+  usePageMeta({ title: `Pesan ${packageTitleLabel} — ArmettStore`, noindex: true });
 
   const storeName =
-    !settings.storeName || settings.storeName === 'IrmaStore' ? BRAND_NAME : settings.storeName;
+    !settings.storeName ||
+    settings.storeName === 'IrmaStore' ||
+    settings.storeName === 'ArmetStore'
+      ? BRAND_NAME
+      : settings.storeName;
   const storeIsOpen = settings.isOpen;
   const adminWhatsapp = settings.whatsappNumber;
   const openHour = settings.openHour ?? 7;

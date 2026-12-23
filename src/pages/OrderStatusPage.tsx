@@ -54,7 +54,7 @@ function formatCountdown(remainingMs: number): string {
 }
 
 export function OrderStatusPage() {
-  usePageMeta({ title: 'Status Pesanan — ArmetStore', noindex: true });
+  usePageMeta({ title: 'Status Pesanan — ArmettStore', noindex: true });
   const { orderId: routeOrderId } = useParams<{ orderId?: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -224,7 +224,11 @@ export function OrderStatusPage() {
   }, [order?.status, order?.paymentExpiryAt]);
 
   const storeName =
-    !settings.storeName || settings.storeName === 'IrmaStore' ? BRAND_NAME : settings.storeName;
+    !settings.storeName ||
+    settings.storeName === 'IrmaStore' ||
+    settings.storeName === 'ArmetStore'
+      ? BRAND_NAME
+      : settings.storeName;
   const adminWhatsapp = settings.whatsappNumber;
   const openHour = settings.openHour ?? 7;
   const closeHour = settings.closeHour ?? 22;

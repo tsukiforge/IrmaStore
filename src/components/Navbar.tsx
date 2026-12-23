@@ -72,7 +72,7 @@ export function Navbar({
           href="#home"
           className="font-display text-xl font-bold tracking-tight text-[#221B30] whitespace-nowrap shrink-0"
         >
-          ArmetStore
+          ArmettStore
         </a>
 
         {/* Zone 2: Clean single-line navigation links */}

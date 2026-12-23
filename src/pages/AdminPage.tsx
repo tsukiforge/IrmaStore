@@ -86,7 +86,7 @@ import { usePageMeta } from '../hooks/usePageMeta';
 type AdminTab = 'dashboard' | 'orders' | 'products' | 'promos' | 'notifications' | 'settings';
 
 export function AdminPage() {
-  usePageMeta({ title: 'Panel Admin — ArmetStore', noindex: true });
+  usePageMeta({ title: 'Panel Admin — ArmettStore', noindex: true });
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isAdminVerified, setIsAdminVerified] = useState(false);
@@ -1403,7 +1403,9 @@ export function AdminPage() {
                         setNotifPerm(res);
                         if (res === 'granted') {
                           const displayBrand =
-                            !settings.storeName || settings.storeName === 'IrmaStore'
+                            !settings.storeName ||
+                            settings.storeName === 'IrmaStore' ||
+                            settings.storeName === 'ArmetStore'
                               ? BRAND_NAME
                               : settings.storeName;
                           await showBrowserNotification(
@@ -1429,7 +1431,9 @@ export function AdminPage() {
                       onClick={() => {
                         playOrderAlertSound();
                         const displayBrand =
-                          !settings.storeName || settings.storeName === 'IrmaStore'
+                          !settings.storeName ||
+                          settings.storeName === 'IrmaStore' ||
+                          settings.storeName === 'ArmetStore'
                             ? BRAND_NAME
                             : settings.storeName;
                         void showBrowserNotification(
@@ -2274,7 +2278,7 @@ export function AdminPage() {
                   onChange={(e) =>
                     setSettingsForm((prev) => ({ ...prev, storeName: e.target.value }))
                   }
-                  placeholder="ArmetStore"
+                  placeholder="ArmettStore"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
                 />
               </div>

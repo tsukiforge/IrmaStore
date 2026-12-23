@@ -54,7 +54,7 @@ function readSeenIds(): string[] {
 }
 
 export function StorefrontPage() {
-  usePageMeta({ title: 'Beli Robux Murah & Aman via Username | ArmetStore' });
+  usePageMeta({ title: 'ArmettStore — Beli Robux via Username & QRIS' });
   const [products, setProducts] = useState<Product[]>([]);
   const [productsLoading, setProductsLoading] = useState(true);
   const [priceFilter, setPriceFilter] = useState<PriceFilter>('all');
@@ -206,8 +206,8 @@ export function StorefrontPage() {
     setNotifPerm(res);
     if (res === 'granted') {
       await showBrowserNotification(
-        'Notifikasi ArmetStore Aktif',
-        'Kamu akan menerima pemberitahuan terbaru langsung dari admin ArmetStore.',
+        'Notifikasi ArmettStore Aktif',
+        'Kamu akan menerima pemberitahuan terbaru langsung dari admin ArmettStore.',
         { url: '/', playSound: true }
       );
     }
@@ -351,7 +351,7 @@ export function StorefrontPage() {
                 className="font-display font-bold text-[#221B30] tracking-tight leading-[1.12] text-balance"
                 style={{ fontSize: 'clamp(2.25rem, 4.2vw, 3.5rem)' }}
               >
-                ArmetStore — Beli Robux Murah via Username
+                ArmettStore — Beli Robux Murah via Username
               </h1>
               <p className="mt-5 text-base sm:text-lg text-[#625874] leading-relaxed max-w-xl">
                 Top up Robux murah via username dengan cek profil Roblox langsung dari server resmi.
@@ -380,14 +380,14 @@ export function StorefrontPage() {
                 {!heroImgFailed ? (
                   <img
                     src={HERO_IMAGE}
-                    alt="Koleksi token Robux ArmetStore dalam nuansa lavender lembut"
+                    alt="Koleksi token Robux ArmettStore dalam nuansa lavender lembut"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgFailed(true)}
                     className="w-full h-full object-cover"
                   />
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center p-10 text-center bg-gradient-to-br from-[#F3EFFA] to-[#E8DFF5]">
-                    <p className="font-display text-2xl font-bold text-[#543991]">ArmetStore</p>
+                    <p className="font-display text-2xl font-bold text-[#543991]">ArmettStore</p>
                     <p className="text-sm text-[#625874] mt-2">Robux via Username</p>
                   </div>
                 )}
@@ -644,7 +644,7 @@ export function StorefrontPage() {
                 Transaksi antar pemain lebih tenang dengan perantara.
               </h2>
               <p className="mt-4 text-sm text-[#625874] leading-relaxed">
-                Biaya layanan Midman dikelola transparan oleh admin ArmetStore dan dapat disesuaikan
+                Biaya layanan Midman dikelola transparan oleh admin ArmettStore dan dapat disesuaikan
                 sewaktu-waktu melalui panel toko.
               </p>
             </div>
@@ -671,7 +671,7 @@ export function StorefrontPage() {
               {!communityImgFailed ? (
                 <img
                   src={COMMUNITY_IMAGE}
-                  alt="Komunitas ArmetStore dalam suasana meja gaming lavender"
+                  alt="Komunitas ArmettStore dalam suasana meja gaming lavender"
                   referrerPolicy="no-referrer"
                   onError={() => setCommunityImgFailed(true)}
                   className="w-full h-full object-cover"
@@ -737,7 +737,7 @@ export function StorefrontPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
             {[
               {
-                q: 'Bagaimana cara order Robux di ArmetStore?',
+                q: 'Bagaimana cara order Robux di ArmettStore?',
                 a: 'Pilih paket 10R–2000R atau masukkan jumlah custom, isi username Roblox dan nomor WhatsApp pada halaman pemesanan. Pastikan profil akun Roblox yang muncul sudah benar sebelum mengirim pesanan.',
               },
               {
@@ -750,7 +750,7 @@ export function StorefrontPage() {
               },
               {
                 q: 'Apakah akun Roblox saya aman? Perlu password?',
-                a: 'Tidak pernah. ArmetStore hanya memerlukan username Roblox (@username), tanpa password, tanpa email, dan tanpa cookie akun. Pengiriman dilakukan manual oleh admin setelah pembayaran terverifikasi.',
+                a: 'Tidak pernah. ArmettStore hanya memerlukan username Roblox (@username), tanpa password, tanpa email, dan tanpa cookie akun. Pengiriman dilakukan manual oleh admin setelah pembayaran terverifikasi.',
               },
             ].map((item) => (
               <div
@@ -799,8 +799,10 @@ export function StorefrontPage() {
         <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#625874]">
           <p>
             © {new Date().getFullYear()}{' '}
-            {!settings.storeName || settings.storeName === 'IrmaStore'
-              ? 'ArmetStore'
+            {!settings.storeName ||
+            settings.storeName === 'IrmaStore' ||
+            settings.storeName === 'ArmetStore'
+              ? 'ArmettStore'
               : settings.storeName}
             . Robux via Username · Support Indonesia (IDR) & Malaysia (MYR).
           </p>

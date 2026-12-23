@@ -6,7 +6,7 @@ const envSiteUrl =
     : undefined;
 
 export const SITE_URL = (envSiteUrl || DEFAULT_SITE_URL).trim().replace(/\/+$/, '');
-export const SITE_NAME = 'ArmetStore';
+export const SITE_NAME = 'ArmettStore';
 export const INSTAGRAM_URL = 'https://www.instagram.com/armettstore/';
 export const OG_IMAGE_URL = `${SITE_URL}/og-image.png`;
 export const SITE_LOGO_URL = `${SITE_URL}/pwa-512x512.png`;

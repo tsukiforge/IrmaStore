@@ -25,7 +25,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: Error): void {
-    console.error('ArmetStore ErrorBoundary:', error);
+    console.error('ArmettStore ErrorBoundary:', error);
   }
 
   render() {

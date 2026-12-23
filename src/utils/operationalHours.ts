@@ -131,7 +131,7 @@ export function buildFastTrackWaUrl(params: {
 }): string {
   const digits = (params.adminPhone || '62895406016635').replace(/\D/g, '');
   const cleanPhone = digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
-  const brand = params.storeName || 'ArmetStore';
+  const brand = params.storeName || 'ArmettStore';
   const lines = [
     `Halo Admin *${brand}*,`,
     `Saya sudah membuat pesanan dan ingin konfirmasi agar diproses lebih cepat (jika admin aktif).`,
@@ -157,7 +157,7 @@ export function buildPaymentProofWaUrl(params: {
 }): string {
   const digits = (params.adminPhone || '62895406016635').replace(/\D/g, '');
   const cleanPhone = digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
-  const brand = params.storeName || 'ArmetStore';
+  const brand = params.storeName || 'ArmettStore';
   const cleanUsername = params.username.trim().replace(/^@/, '');
   const lines = [
     '*BUKTI PEMBAYARAN*',

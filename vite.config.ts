@@ -12,15 +12,15 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        includeAssets: ['favicon.ico', 'favicon-48x48.png', 'icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
           lang: 'id',
           dir: 'ltr',
-          name: 'ArmetStore — Beli Robux via Username & QRIS',
-          short_name: 'ArmetStore',
+          name: 'ArmettStore — Beli Robux via Username & QRIS',
+          short_name: 'ArmettStore',
           description:
-            'Beli Robux via username di ArmetStore. Bayar lewat QRIS, konfirmasi via WhatsApp admin. Proses pukul 07.00–23.00 WIB.',
+            'Beli Robux via username di ArmettStore. Bayar lewat QRIS, konfirmasi via WhatsApp admin. Proses pukul 07.00–23.00 WIB.',
           categories: ['shopping'],
           theme_color: '#7C5CBF',
           background_color: '#FAF9FC',
@@ -58,7 +58,7 @@ export default defineConfig(() => {
             {
               name: 'Panel Admin',
               short_name: 'Admin',
-              description: 'Buka dashboard admin ArmetStore',
+              description: 'Buka dashboard admin ArmettStore',
               url: '/admin',
               icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },

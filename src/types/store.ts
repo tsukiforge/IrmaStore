@@ -101,7 +101,7 @@ export interface StoreSettings {
   updatedAt?: unknown;
 }
 
-export const BRAND_NAME = 'ArmetStore';
+export const BRAND_NAME = 'ArmettStore';
 export const DEFAULT_PRICE_PER_ROBUX = 150;
 
 export const ALLOWED_ADMIN_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
