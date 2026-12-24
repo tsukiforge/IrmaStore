@@ -5,14 +5,5 @@
       "rules": "firestore.rules",
       "indexes": "firestore.indexes.json"
     }
-  ],
-  "hosting": {
-    "site": "armetstore-sitemap",
-    "public": "sitemap-hosting/public",
-    "ignore": [
-      "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
-    ]
-  }
+  ]
 }

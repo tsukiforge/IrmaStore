@@ -17,12 +17,12 @@ import {
   BRAND_NAME,
   DEFAULT_PRICE_PER_ROBUX,
   DEFAULT_STORE_SETTINGS,
+  FLASH_SALE_DOC_ID,
   Product,
   PromoRecord,
   StoreSettings,
 } from '../types/store';
 import {
-  calculatePromoDiscount,
   formatIDR,
   formatMYR,
   formatWhatsappForUrl,
@@ -33,7 +33,16 @@ import {
   validateWhatsappInput,
 } from '../utils/format';
 import { getOperationalScheduleNotice } from '../utils/operationalHours';
+import {
+  formatFlashSaleEndText,
+  getActiveFlashSaleForPackage,
+  getNextFlashSaleBoundaryMs,
+  isFlashSalePromo,
+  selectBestPromo,
+  toMillis,
+} from '../utils/promo';
 import { usePageMeta } from '../hooks/usePageMeta';
+import { useFlashSaleNotifications } from '../hooks/useFlashSaleNotifications';
 import { SITE_URL } from '../config/site';
 
 interface RobloxProfile {
@@ -92,15 +101,17 @@ export function OrderPage() {
   const lookupAbortRef = useRef<AbortController | null>(null);
   const lookupSeqRef = useRef(0);
 
-  // Promo code state
+  // Promo code & auto-applied flash-sale state
   const [promoInput, setPromoInput] = useState('');
   const [promoLoading, setPromoLoading] = useState(false);
-  const [appliedPromo, setAppliedPromo] = useState<PromoRecord | null>(null);
+  const [manualPromo, setManualPromo] = useState<PromoRecord | null>(null);
+  const [flashSale, setFlashSale] = useState<PromoRecord | null>(null);
+  const [flashNowMs, setFlashNowMs] = useState(() => Date.now());
   const [promoError, setPromoError] = useState<string | null>(null);
 
-  // Live store settings
+  // Live store settings & flash-sale singleton
   useEffect(() => {
-    const unsub = onSnapshot(
+    const unsubSettings = onSnapshot(
       doc(db, 'settings', 'store'),
       (snap) => {
         if (snap.exists()) {
@@ -109,8 +120,55 @@ export function OrderPage() {
       },
       () => {}
     );
-    return () => unsub();
+    const unsubFlash = onSnapshot(
+      doc(db, 'promos', FLASH_SALE_DOC_ID),
+      (snap) => {
+        if (!snap.exists()) {
+          setFlashSale(null);
+          return;
+        }
+        setFlashSale({
+          id: snap.id,
+          ...snap.data({ serverTimestamps: 'estimate' }),
+        } as PromoRecord);
+        setFlashNowMs(Date.now());
+      },
+      () => {
+        setFlashSale(null);
+      }
+    );
+    return () => {
+      unsubSettings();
+      unsubFlash();
+    };
   }, []);
+
+  useEffect(() => {
+    const boundaryMs = getNextFlashSaleBoundaryMs(flashSale, flashNowMs);
+    if (boundaryMs === null) return;
+    const remaining = boundaryMs - Date.now();
+    if (remaining <= 0) {
+      setFlashNowMs(Date.now());
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setFlashNowMs(Date.now()),
+      Math.min(remaining + 250, 2_147_483_647)
+    );
+    const onFocus = () => setFlashNowMs(Date.now());
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [flashSale?.isActive, flashSale?.autoApply, flashSale?.startsAt, flashSale?.endsAt, flashNowMs]);
+
+  useFlashSaleNotifications({
+    flashSale,
+    scope: 'client',
+  });
 
   // Load Firestore product for /order/:productId
   useEffect(() => {
@@ -200,21 +258,21 @@ export function OrderPage() {
 
   // Re-validate applied promo if product tier/price changes
   useEffect(() => {
-    if (!product || !appliedPromo) return;
+    if (!product || !manualPromo) return;
     const tierInvalid =
-      Array.isArray(appliedPromo.targetRobux) &&
-      appliedPromo.targetRobux.length > 0 &&
-      !appliedPromo.targetRobux.includes(product.robux);
-    const minInvalid = product.price < appliedPromo.minOrder;
+      Array.isArray(manualPromo.targetRobux) &&
+      manualPromo.targetRobux.length > 0 &&
+      !manualPromo.targetRobux.includes(product.robux);
+    const minInvalid = product.price < manualPromo.minOrder;
     if (tierInvalid || minInvalid) {
-      setAppliedPromo(null);
+      setManualPromo(null);
       setPromoError(
         tierInvalid
           ? 'Kode promo tidak berlaku untuk paket yang dipilih.'
-          : `Minimal pembelian ${formatIDR(appliedPromo.minOrder)} untuk kode ini.`
+          : `Minimal pembelian ${formatIDR(manualPromo.minOrder)} untuk kode ini.`
       );
     }
-  }, [product?.id, product?.robux, product?.price, appliedPromo]);
+  }, [product?.id, product?.robux, product?.price, manualPromo]);
 
   const handleUsernameChange = (nextValue: string) => {
     lookupAbortRef.current?.abort();
@@ -318,20 +376,54 @@ export function OrderPage() {
   }, [username, product?.id]);
 
   const scheduleNotice = getOperationalScheduleNotice(new Date(), { openHour, closeHour });
-  const discountAmount =
-    product && appliedPromo ? calculatePromoDiscount(product.price, appliedPromo) : 0;
+  const activeFlashForProduct = product
+    ? getActiveFlashSaleForPackage(flashSale, product.robux, product.price, flashNowMs)
+    : null;
+  const bestPromo = product
+    ? selectBestPromo({
+        subtotal: product.price,
+        robux: product.robux,
+        flashSale,
+        manualPromo,
+        nowMs: flashNowMs,
+      })
+    : {
+        appliedPromo: null,
+        discountAmount: 0,
+        source: 'none' as const,
+        notice: null,
+        flashSaleDiscount: 0,
+        manualDiscount: 0,
+      };
+  const appliedPromo = bestPromo.appliedPromo;
+  const discountAmount = bestPromo.discountAmount;
   const finalPrice = product ? Math.max(0, product.price - discountAmount) : 0;
+  const appliedDiscountLabel = appliedPromo
+    ? isFlashSalePromo(appliedPromo.code)
+      ? `Diskon Cepat ${appliedPromo.discountValue}%`
+      : appliedPromo.code
+    : '';
 
   const handleApplyPromo = async () => {
     if (!product) return;
-    const code = promoInput.trim().toUpperCase();
-    if (!code) {
-      setAppliedPromo(null);
+    const raw = promoInput.trim();
+    if (!raw) {
+      setManualPromo(null);
       setPromoError(null);
       return;
     }
+    if (raw.toLowerCase() === FLASH_SALE_DOC_ID) {
+      setManualPromo(null);
+      setPromoError(
+        activeFlashForProduct
+          ? `Diskon Cepat ${activeFlashForProduct.promo.discountValue}% sudah otomatis terpasang untuk paket ini.`
+          : 'Diskon Cepat sedang tidak aktif atau tidak berlaku untuk paket ini.'
+      );
+      return;
+    }
+    const code = raw.toUpperCase();
     if (!/^[A-Z0-9_-]{3,24}$/.test(code)) {
-      setAppliedPromo(null);
+      setManualPromo(null);
       setPromoError('Format kode promo tidak valid.');
       return;
     }
@@ -341,14 +433,27 @@ export function OrderPage() {
     try {
       const snap = await getDoc(doc(db, 'promos', code));
       if (!snap.exists()) {
-        setAppliedPromo(null);
+        setManualPromo(null);
         setPromoError('Kode promo tidak ditemukan.');
         return;
       }
       const data = { id: snap.id, ...snap.data() } as PromoRecord;
       if (!data.isActive) {
-        setAppliedPromo(null);
+        setManualPromo(null);
         setPromoError('Kode promo sudah tidak aktif.');
+        return;
+      }
+      const startMs = toMillis(data.startsAt);
+      const endMs = toMillis(data.endsAt);
+      const nowMs = Date.now();
+      if (startMs !== null && nowMs < startMs) {
+        setManualPromo(null);
+        setPromoError('Kode promo belum mulai berlaku.');
+        return;
+      }
+      if (endMs !== null && nowMs > endMs) {
+        setManualPromo(null);
+        setPromoError('Kode promo sudah kedaluwarsa.');
         return;
       }
       if (
@@ -356,7 +461,7 @@ export function OrderPage() {
         data.targetRobux.length > 0 &&
         !data.targetRobux.includes(product.robux)
       ) {
-        setAppliedPromo(null);
+        setManualPromo(null);
         const listLabel = data.targetRobux
           .slice()
           .sort((a, b) => a - b)
@@ -366,14 +471,14 @@ export function OrderPage() {
         return;
       }
       if (product.price < data.minOrder) {
-        setAppliedPromo(null);
+        setManualPromo(null);
         setPromoError(`Minimal pembelian ${formatIDR(data.minOrder)} untuk kode ini.`);
         return;
       }
-      setAppliedPromo(data);
+      setManualPromo(data);
       setPromoError(null);
     } catch {
-      setAppliedPromo(null);
+      setManualPromo(null);
       setPromoError('Gagal memeriksa kode promo.');
     } finally {
       setPromoLoading(false);
@@ -392,7 +497,12 @@ export function OrderPage() {
           `Paket      : ${product.name}`,
           ...(cleanDirectUsername ? [`Username   : @${cleanDirectUsername}`] : []),
           ...(appliedPromo && discountAmount > 0
-            ? [`Promo      : ${appliedPromo.code} (-${formatIDR(discountAmount)})`]
+            ? [
+                `Harga Asli : ${formatIDR(product.price)}`,
+                `Diskon     : ${
+                  isFlashSalePromo(appliedPromo.code) ? 'Diskon Cepat' : appliedPromo.code
+                } (-${formatIDR(discountAmount)})`,
+              ]
             : []),
           `*Total     : ${formatIDR(finalPrice)}*`,
           '────────────────────',
@@ -658,11 +768,16 @@ export function OrderPage() {
               </div>
               <div className="text-right shrink-0">
                 <p className="text-xs text-[#625874]">Harga</p>
+                {discountAmount > 0 && (
+                  <p className="font-mono text-xs text-[#877D99] line-through tabular-nums">
+                    {formatIDR(product.price)}
+                  </p>
+                )}
                 <p className="font-mono text-lg font-bold text-[#7C5CBF] tabular-nums">
-                  {formatIDR(product.price)}
+                  {formatIDR(finalPrice)}
                 </p>
                 <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
-                  ≈ {formatMYR(product.price)} (MYR)
+                  ≈ {formatMYR(finalPrice)} (MYR)
                 </p>
               </div>
             </div>
@@ -846,7 +961,28 @@ export function OrderPage() {
                     {promoLoading ? 'Cek...' : 'Pakai'}
                   </button>
                 </div>
-                {appliedPromo && discountAmount > 0 && (
+                {activeFlashForProduct && (
+                  <div className="mt-2 rounded-xl bg-[#DCFCE7] border border-[#BBF7D0] px-3 py-2 text-xs text-[#166534] space-y-0.5">
+                    <p className="font-semibold">
+                      Diskon Cepat {activeFlashForProduct.promo.discountValue}% aktif otomatis —
+                      hemat {formatIDR(activeFlashForProduct.discountAmount)}!
+                    </p>
+                    <p className="text-[11px] opacity-90">
+                      {formatFlashSaleEndText(
+                        activeFlashForProduct.promo.endsAt,
+                        new Date(flashNowMs)
+                      )}
+                      . Hanya 1 diskon per pesanan; jika kamu memasukkan kode yang lebih besar,
+                      kode tersebut yang dipakai.
+                    </p>
+                  </div>
+                )}
+                {bestPromo.notice && (
+                  <p className="mt-1.5 text-xs text-[#543991] font-medium leading-relaxed">
+                    {bestPromo.notice}
+                  </p>
+                )}
+                {appliedPromo && discountAmount > 0 && !bestPromo.notice && !isFlashSalePromo(appliedPromo.code) && (
                   <p className="mt-1.5 text-xs text-[#166534]">
                     Promo <span className="font-mono font-semibold">{appliedPromo.code}</span>{' '}
                     aktif — hemat {formatIDR(discountAmount)} (≈ {formatMYR(discountAmount)}).
@@ -870,11 +1006,16 @@ export function OrderPage() {
                 </div>
                 <div className="text-right shrink-0">
                   <p className="text-xs text-[#625874]">Harga</p>
+                  {discountAmount > 0 && (
+                    <p className="font-mono text-xs text-[#877D99] line-through tabular-nums">
+                      {formatIDR(product.price)}
+                    </p>
+                  )}
                   <p className="font-mono text-xl font-bold text-[#7C5CBF] tabular-nums">
-                    {formatIDR(product.price)}
+                    {formatIDR(finalPrice)}
                   </p>
                   <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
-                    ≈ {formatMYR(product.price)} (MYR)
+                    ≈ {formatMYR(finalPrice)} (MYR)
                   </p>
                 </div>
               </div>
@@ -905,12 +1046,20 @@ export function OrderPage() {
 
               <div className="space-y-2.5">
                 {discountAmount > 0 && (
-                  <div className="flex items-center justify-between text-xs text-[#625874] gap-2">
-                    <span className="truncate">Diskon ({appliedPromo?.code})</span>
-                    <span className="font-mono text-[#166534] tabular-nums shrink-0">
-                      -{formatIDR(discountAmount)}
-                    </span>
-                  </div>
+                  <>
+                    <div className="flex items-center justify-between text-xs text-[#625874] gap-2">
+                      <span>Harga asli</span>
+                      <span className="font-mono line-through text-[#877D99] tabular-nums shrink-0">
+                        {formatIDR(product.price)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-[#625874] gap-2">
+                      <span className="truncate">Diskon ({appliedDiscountLabel})</span>
+                      <span className="font-mono text-[#166534] tabular-nums shrink-0">
+                        -{formatIDR(discountAmount)}
+                      </span>
+                    </div>
+                  </>
                 )}
                 <div className="flex items-center justify-between text-sm gap-2">
                   <span className="text-[#625874]">Total bayar</span>

@@ -24,17 +24,26 @@ import {
   AnnouncementRecord,
   DEFAULT_PRICE_PER_ROBUX,
   DEFAULT_STORE_SETTINGS,
+  FLASH_SALE_DOC_ID,
   Product,
+  PromoRecord,
   ROBUX_TIERS,
   StoreSettings,
 } from '../types/store';
 import { formatIDR, formatMYR, formatWhatsappForUrl } from '../utils/format';
+import {
+  formatFlashSaleEndText,
+  getActiveFlashSaleForPackage,
+  getNextFlashSaleBoundaryMs,
+} from '../utils/promo';
 import { Navbar } from '../components/Navbar';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { INSTAGRAM_URL } from '../config/site';
 import { usePageMeta } from '../hooks/usePageMeta';
+import { useFlashSaleNotifications } from '../hooks/useFlashSaleNotifications';
+import { subscribeCurrentDeviceToWebPush } from '../utils/webPushClient';
 
-const HERO_IMAGE = '/src/assets/images/hero_irmastore_1797229170814.jpg';
+const HERO_IMAGE = '/src/assets/images/hero_armettstore.png';
 const COMMUNITY_IMAGE = '/src/assets/images/community_banner_1797229170825.jpg';
 const PACK_IMAGE = '/src/assets/images/robux_showcase_lavender_1797231015733.jpg';
 
@@ -82,11 +91,21 @@ export function StorefrontPage() {
   const [authLoading, setAuthLoading] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const annInitialLoadedRef = useRef(false);
+  const recentNotifRef = useRef<Map<string, number>>(new Map());
+  const [flashSale, setFlashSale] = useState<PromoRecord | null>(null);
+  const [flashNowMs, setFlashNowMs] = useState(() => Date.now());
   const isMalaysiaView = priceFilter === 'malaysia';
 
   const ratePerRobux = settings.pricePerRobux || DEFAULT_PRICE_PER_ROBUX;
   const customRobuxAmount = Math.max(10, Math.min(100000, Math.floor(Number(customRobuxInput) || 0)));
   const customPrice = customRobuxAmount * ratePerRobux;
+  const customFlashSale = getActiveFlashSaleForPackage(
+    flashSale,
+    customRobuxAmount,
+    customPrice,
+    flashNowMs
+  );
+  const customDisplayPrice = customFlashSale ? customFlashSale.finalPrice : customPrice;
 
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
@@ -163,12 +182,18 @@ export function StorefrontPage() {
           const added = snap.docChanges().filter((c) => c.type === 'added');
           if (added.length > 0) {
             const latest = { id: added[0].doc.id, ...added[0].doc.data() } as AnnouncementRecord;
-            setLiveToast(latest);
-            void showBrowserNotification(latest.title, latest.message, {
-              url: '/',
-              tag: `announcement-${latest.id}`,
-              playSound: true,
-            });
+            const dedupKey = `${latest.title}|${latest.message}`;
+            const nowMs = Date.now();
+            const lastShown = recentNotifRef.current.get(dedupKey) || 0;
+            if (nowMs - lastShown > 60_000) {
+              recentNotifRef.current.set(dedupKey, nowMs);
+              setLiveToast(latest);
+              void showBrowserNotification(latest.title, latest.message, {
+                url: '/',
+                tag: `announcement-${latest.id}`,
+                playSound: true,
+              });
+            }
           }
         }
         annInitialLoadedRef.current = true;
@@ -179,12 +204,53 @@ export function StorefrontPage() {
       }
     );
 
+    const unsubFlashSale = onSnapshot(
+      doc(db, 'promos', FLASH_SALE_DOC_ID),
+      (snap) => {
+        if (!snap.exists()) {
+          setFlashSale(null);
+          return;
+        }
+        setFlashSale({
+          id: snap.id,
+          ...snap.data({ serverTimestamps: 'estimate' }),
+        } as PromoRecord);
+        setFlashNowMs(Date.now());
+      },
+      () => {
+        setFlashSale(null);
+      }
+    );
+
     return () => {
       unsubSettings();
       unsubProducts();
       unsubAnnouncements();
+      unsubFlashSale();
     };
   }, []);
+
+  useEffect(() => {
+    const boundaryMs = getNextFlashSaleBoundaryMs(flashSale, flashNowMs);
+    if (boundaryMs === null) return;
+    const remaining = boundaryMs - Date.now();
+    if (remaining <= 0) {
+      setFlashNowMs(Date.now());
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setFlashNowMs(Date.now()),
+      Math.min(remaining + 250, 2_147_483_647)
+    );
+    const onFocus = () => setFlashNowMs(Date.now());
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [flashSale?.isActive, flashSale?.autoApply, flashSale?.startsAt, flashSale?.endsAt, flashNowMs]);
 
   const unreadCount = useMemo(
     () => announcements.filter((a) => !seenIds.includes(a.id)).length,
@@ -201,13 +267,34 @@ export function StorefrontPage() {
     }
   };
 
+  useEffect(() => {
+    if (notifPerm === 'granted') {
+      void subscribeCurrentDeviceToWebPush();
+    }
+  }, [notifPerm]);
+
+  useFlashSaleNotifications({
+    flashSale,
+    scope: 'client',
+    onEvent: (payload) => {
+      recentNotifRef.current.set(`${payload.title}|${payload.message}`, Date.now());
+      setLiveToast({
+        id: payload.tag,
+        title: payload.title,
+        message: payload.message,
+        isActive: true,
+      });
+    },
+  });
+
   const handleEnableNotifications = async () => {
     const res = await requestNotificationPermission();
     setNotifPerm(res);
     if (res === 'granted') {
+      void subscribeCurrentDeviceToWebPush();
       await showBrowserNotification(
         'Notifikasi ArmettStore Aktif',
-        'Kamu akan menerima pemberitahuan terbaru langsung dari admin ArmettStore.',
+        'Kamu akan menerima info promo & Diskon Cepat langsung di perangkatmu.',
         { url: '/', playSound: true }
       );
     }
@@ -380,10 +467,10 @@ export function StorefrontPage() {
                 {!heroImgFailed ? (
                   <img
                     src={HERO_IMAGE}
-                    alt="Koleksi token Robux ArmettStore dalam nuansa lavender lembut"
+                    alt="Ilustrasi kotak hadiah, tas belanja, dan koin Robux ArmettStore bernuansa lavender"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgFailed(true)}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-cover object-[72%_center]"
                   />
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center p-10 text-center bg-gradient-to-br from-[#F3EFFA] to-[#E8DFF5]">
@@ -452,16 +539,33 @@ export function StorefrontPage() {
               </div>
 
               <div className="flex flex-wrap items-baseline justify-between gap-2 pt-2 border-t border-[#E8DFF5]">
-                <span className="text-sm text-[#625874]">Estimasi Total</span>
+                <div className="space-y-0.5">
+                  <span className="text-sm text-[#625874] block">Estimasi Total</span>
+                  {customFlashSale && (
+                    <span className="inline-flex items-center text-[11px] font-semibold text-[#166534] bg-[#DCFCE7] px-2 py-0.5 rounded-md">
+                      Diskon {customFlashSale.promo.discountValue}%
+                    </span>
+                  )}
+                </div>
                 <div className="text-right min-w-0">
+                  {customFlashSale && (
+                    <span className="font-mono text-xs text-[#877D99] line-through tabular-nums block">
+                      {isMalaysiaView ? formatMYR(customPrice) : formatIDR(customPrice)}
+                    </span>
+                  )}
                   <span className="font-mono text-xl sm:text-2xl font-bold text-[#7C5CBF] tabular-nums block">
-                    {isMalaysiaView ? formatMYR(customPrice) : formatIDR(customPrice)}
+                    {isMalaysiaView ? formatMYR(customDisplayPrice) : formatIDR(customDisplayPrice)}
                   </span>
-                  <span className="text-[11px] font-mono text-[#877D99] tabular-nums">
+                  <span className="text-[11px] font-mono text-[#877D99] tabular-nums block">
                     {isMalaysiaView
-                      ? `≈ ${formatIDR(customPrice)} (IDR)`
-                      : `≈ ${formatMYR(customPrice)} (MYR)`}
+                      ? `≈ ${formatIDR(customDisplayPrice)} (IDR)`
+                      : `≈ ${formatMYR(customDisplayPrice)} (MYR)`}
                   </span>
+                  {customFlashSale && (
+                    <span className="text-[11px] text-[#625874] block mt-0.5">
+                      {formatFlashSaleEndText(customFlashSale.promo.endsAt, new Date(flashNowMs))}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -535,54 +639,80 @@ export function StorefrontPage() {
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
-              {filteredProducts.map((product, idx) => (
-                <article
-                  key={`${product.id}-${product.robux}-${idx}`}
-                  className="group bg-white rounded-2xl border border-[#E8DFF5] overflow-hidden flex flex-col min-w-0 transition-transform duration-200 hover:-translate-y-0.5"
-                >
-                  <div className="aspect-[16/9] bg-[#F3EFFA] overflow-hidden">
-                    {!packImgFailed ? (
-                      <img
-                        src={PACK_IMAGE}
-                        alt={product.name}
-                        referrerPolicy="no-referrer"
-                        onError={() => setPackImgFailed(true)}
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#F3EFFA] to-[#E8DFF5]">
-                        <span className="font-display text-base font-bold text-[#543991] tabular-nums">
-                          {product.robux}R
+              {filteredProducts.map((product, idx) => {
+                const packFlash = getActiveFlashSaleForPackage(
+                  flashSale,
+                  product.robux,
+                  product.price,
+                  flashNowMs
+                );
+                const displayPrice = packFlash ? packFlash.finalPrice : product.price;
+                return (
+                  <article
+                    key={`${product.id}-${product.robux}-${idx}`}
+                    className="group bg-white rounded-2xl border border-[#E8DFF5] overflow-hidden flex flex-col min-w-0 transition-transform duration-200 hover:-translate-y-0.5"
+                  >
+                    <div className="relative aspect-[16/9] bg-[#F3EFFA] overflow-hidden">
+                      {!packImgFailed ? (
+                        <img
+                          src={PACK_IMAGE}
+                          alt={product.name}
+                          referrerPolicy="no-referrer"
+                          onError={() => setPackImgFailed(true)}
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#F3EFFA] to-[#E8DFF5]">
+                          <span className="font-display text-base font-bold text-[#543991] tabular-nums">
+                            {product.robux}R
+                          </span>
+                        </div>
+                      )}
+                      {packFlash && (
+                        <span className="absolute top-2 left-2 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#166534]">
+                          Diskon {packFlash.promo.discountValue}%
                         </span>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                    </div>
 
-                  <div className="p-3.5 sm:p-4 flex flex-col flex-1 min-w-0">
-                    <h3 className="font-display text-base sm:text-lg font-bold text-[#221B30] tabular-nums">
-                      {product.robux}R
-                    </h3>
-                    <p className="font-mono text-sm font-semibold text-[#7C5CBF] mt-0.5 tabular-nums">
-                      {isMalaysiaView ? formatMYR(product.price) : formatIDR(product.price)}
-                    </p>
-                    <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
-                      {isMalaysiaView
-                        ? `(${formatIDR(product.price)})`
-                        : `≈ ${formatMYR(product.price)}`}
-                    </p>
-                    <Link
-                      to={
-                        product.id === 'custom-robux'
-                          ? `/order/custom?robux=${product.robux}`
-                          : `/order/${encodeURIComponent(product.id)}`
-                      }
-                      className="mt-4 w-full text-center py-2 px-3 rounded-lg bg-[#F3EFFA] text-[#543991] text-xs font-semibold hover:bg-[#7C5CBF] hover:text-white transition-colors"
-                    >
-                      Pesan
-                    </Link>
-                  </div>
-                </article>
-              ))}
+                    <div className="p-3.5 sm:p-4 flex flex-col flex-1 min-w-0">
+                      <h3 className="font-display text-base sm:text-lg font-bold text-[#221B30] tabular-nums">
+                        {product.robux}R
+                      </h3>
+                      {packFlash && (
+                        <p className="font-mono text-xs text-[#877D99] line-through tabular-nums mt-0.5">
+                          {isMalaysiaView ? formatMYR(product.price) : formatIDR(product.price)}
+                        </p>
+                      )}
+                      <p className="font-mono text-sm font-semibold text-[#7C5CBF] mt-0.5 tabular-nums">
+                        {isMalaysiaView ? formatMYR(displayPrice) : formatIDR(displayPrice)}
+                      </p>
+                      <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
+                        {isMalaysiaView
+                          ? `(${formatIDR(displayPrice)})`
+                          : `≈ ${formatMYR(displayPrice)}`}
+                      </p>
+                      {packFlash && (
+                        <p className="text-[11px] text-[#625874] mt-1 leading-snug">
+                          {formatFlashSaleEndText(packFlash.promo.endsAt, new Date(flashNowMs))}
+                        </p>
+                      )}
+                      <Link
+                        to={
+                          product.id === 'custom-robux'
+                            ? `/order/custom?robux=${product.robux}`
+                            : `/order/${encodeURIComponent(product.id)}`
+                        }
+                        className="mt-auto pt-4 w-full"
+                      >
+                        <span className="block w-full text-center py-2 px-3 rounded-lg bg-[#F3EFFA] text-[#543991] text-xs font-semibold hover:bg-[#7C5CBF] hover:text-white transition-colors">
+                          Pesan
+                        </span>
+                      </Link>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>

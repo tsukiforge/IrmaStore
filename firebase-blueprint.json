@@ -332,6 +332,20 @@
           "items": { "type": "number" },
           "description": "Optional list of Robux package amounts this promo applies to."
         },
+        "autoApply": {
+          "type": "boolean",
+          "description": "True for the promos/flash-sale singleton auto-applied discount."
+        },
+        "startsAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Start timestamp for scheduled flash-sale promos."
+        },
+        "endsAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "End timestamp for scheduled flash-sale promos."
+        },
         "isActive": {
           "type": "boolean"
         },
@@ -345,6 +359,20 @@
         }
       },
       "required": ["code", "discountType", "discountValue", "minOrder", "maxDiscount", "isActive", "createdAt", "updatedAt"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Web Push subscription for closed-app PWA promo notifications (admin-only read).",
+      "type": "object",
+      "properties": {
+        "endpoint": { "type": "string", "minLength": 16, "maxLength": 1024 },
+        "p256dh": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "auth": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "userAgent": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["endpoint", "p256dh", "auth", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -379,6 +407,10 @@
     "/promos/{promoId}": {
       "schema": { "$ref": "#/entities/Promo" },
       "description": "Promo codes keyed by uppercase code."
+    },
+    "/pushSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/PushSubscription" },
+      "description": "Web Push subscriptions hashed by endpoint (admin-only read)."
     }
   }
 }

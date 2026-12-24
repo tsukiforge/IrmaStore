@@ -79,8 +79,9 @@ export function buildOrderWhatsAppMessage(params: {
   const formattedPrice = formatIDR(params.price);
   const hasPromo = Boolean(params.promoCode && params.discountAmount && params.discountAmount > 0);
   const subtotal = hasPromo ? params.price + (params.discountAmount || 0) : params.price;
+  const discountLabel = params.promoCode === 'flash-sale' ? 'Diskon Cepat' : params.promoCode;
   const pricingLines = hasPromo
-    ? `\nSubtotal   : ${formatIDR(subtotal)}\nPromo      : ${params.promoCode} (-${formatIDR(params.discountAmount || 0)})`
+    ? `\nHarga Asli : ${formatIDR(subtotal)}\nDiskon     : ${discountLabel} (-${formatIDR(params.discountAmount || 0)})`
     : '';
 
   return `*PESANAN BARU — ${BRAND_NAME.toUpperCase()}*

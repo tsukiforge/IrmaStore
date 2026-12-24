@@ -80,9 +80,42 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <script>
+      document.documentElement.dataset.js = '1';
+    </script>
+    <style>
+      html[data-js='1'] [data-prerender] {
+        display: none;
+      }
+    </style>
   </head>
   <body class="bg-[#FAF9FC] text-[#221B30] antialiased selection:bg-[#E4DAF7] selection:text-[#221B30]">
-    <div id="root"></div>
+    <div id="root">
+      <main data-prerender class="max-w-[1200px] mx-auto px-5 sm:px-8 py-16 space-y-4">
+        <h1 class="font-display text-3xl font-bold text-[#221B30]">
+          ArmettStore — Beli Robux via Username &amp; QRIS
+        </h1>
+        <p class="text-sm text-[#625874] leading-relaxed max-w-2xl">
+          Pilih paket 10R–2000R atau masukkan jumlah custom (minimal 10R), lalu isi username Roblox
+          (@username) dan nomor WhatsApp pada halaman pemesanan. Pastikan profil akun Roblox yang
+          muncul sudah benar sebelum mengirim pesanan; tidak perlu password, email, atau cookie akun.
+        </p>
+        <p class="text-sm text-[#625874] leading-relaxed max-w-2xl">
+          Setelah pesanan tercatat dan mendapat Order ID unik, lanjutkan pembayaran lewat QRIS sesuai
+          arahan admin lalu kirim konfirmasi ke WhatsApp admin agar segera dicek dan diproses.
+          Pesanan diterima 24 jam, dan pengiriman diproses setiap hari pukul 07.00–22.59 WIB. Pesanan
+          pukul 23.00–23.59 WIB dikirim besok mulai jam 07.00 WIB, dan pukul 00.00–06.59 WIB diproses
+          hari itu mulai jam 07.00 WIB.
+        </p>
+        <a
+          href="https://www.instagram.com/armettstore/"
+          rel="noopener noreferrer"
+          class="inline-block text-sm font-medium text-[#7C5CBF] hover:underline"
+        >
+          Instagram @armettstore
+        </a>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

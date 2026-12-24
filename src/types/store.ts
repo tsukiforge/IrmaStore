@@ -21,14 +21,19 @@ export interface Product {
   updatedAt?: unknown;
 }
 
+export const FLASH_SALE_DOC_ID = 'flash-sale';
+
 export interface PromoRecord {
   id: string;
   code: string;
+  autoApply?: boolean;
   discountType: 'percent' | 'fixed';
   discountValue: number;
   minOrder: number;
   maxDiscount: number;
   targetRobux?: number[];
+  startsAt?: unknown;
+  endsAt?: unknown;
   isActive: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;

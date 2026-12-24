@@ -1,3 +1,55 @@
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      try {
+        payload = { body: event.data.text() };
+      } catch {
+        payload = {};
+      }
+    }
+  }
+
+  const title =
+    typeof payload.title === 'string' && payload.title.trim()
+      ? payload.title.trim().slice(0, 100)
+      : 'ArmettStore';
+  const body =
+    typeof payload.body === 'string' && payload.body.trim()
+      ? payload.body.trim().slice(0, 400)
+      : 'Ada pembaruan promo terbaru di ArmettStore.';
+  const rawUrl = typeof payload.url === 'string' ? payload.url : '/';
+  const tag =
+    typeof payload.tag === 'string' && payload.tag.trim()
+      ? payload.tag.trim().slice(0, 80)
+      : 'armettstore-promo';
+
+  let targetUrl = '/';
+  try {
+    const parsed = new URL(rawUrl, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      targetUrl = parsed.pathname + parsed.search + parsed.hash;
+    }
+  } catch {
+    targetUrl = '/';
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      lang: 'id',
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      tag,
+      renotify: true,
+      vibrate: [200, 90, 200],
+      data: { url: targetUrl },
+    })
+  );
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 

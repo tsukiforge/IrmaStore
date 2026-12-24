@@ -132,6 +132,33 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidFlashSalePromo(data, promoId) {
+      return promoId == 'flash-sale' &&
+        data.keys().hasAll([
+          'code', 'autoApply', 'discountType', 'discountValue',
+          'minOrder', 'maxDiscount', 'targetRobux',
+          'startsAt', 'endsAt', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'autoApply', 'discountType', 'discountValue',
+          'minOrder', 'maxDiscount', 'targetRobux',
+          'startsAt', 'endsAt', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.code == 'flash-sale' &&
+        data.autoApply == true &&
+        data.discountType == 'percent' &&
+        data.discountValue is number && data.discountValue >= 1 && data.discountValue <= 90 &&
+        data.minOrder == 0 &&
+        data.maxDiscount == 0 &&
+        data.targetRobux is list && data.targetRobux.size() <= 50 &&
+        data.startsAt is timestamp &&
+        data.endsAt is timestamp &&
+        data.endsAt > data.startsAt &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidOrderPrivate(data, docId) {
       return data.keys().hasAll(['orderId', 'whatsapp', 'createdAt']) &&
         data.keys().hasOnly(['orderId', 'whatsapp', 'createdAt']) &&
@@ -161,6 +188,18 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
         data.message is string && data.message.size() >= 2 && data.message.size() <= 400 &&
         data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPushSubscription(data) {
+      return data.keys().hasAll(['endpoint', 'p256dh', 'auth', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['endpoint', 'p256dh', 'auth', 'userAgent', 'createdAt', 'updatedAt']) &&
+        data.endpoint is string && data.endpoint.size() >= 16 && data.endpoint.size() <= 1024 &&
+        data.endpoint.matches('^https://.+') &&
+        data.p256dh is string && data.p256dh.size() >= 16 && data.p256dh.size() <= 256 &&
+        data.auth is string && data.auth.size() >= 8 && data.auth.size() <= 128 &&
+        (!('userAgent' in data) || (data.userAgent is string && data.userAgent.size() <= 200)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -217,6 +256,34 @@ service cloud.firestore {
         : get(/databases/$(database)/documents/products/$(data.productId)).data.price;
     }
 
+    function isPromoTimeValid(promoId, promo) {
+      return promoId == 'flash-sale'
+        ? (
+            ('autoApply' in promo) && promo.autoApply == true &&
+            ('startsAt' in promo) && promo.startsAt is timestamp &&
+            ('endsAt' in promo) && promo.endsAt is timestamp &&
+            request.time >= promo.startsAt &&
+            request.time <= promo.endsAt
+          )
+        : (
+            (!('startsAt' in promo) || request.time >= promo.startsAt) &&
+            (!('endsAt' in promo) || request.time <= promo.endsAt)
+          );
+    }
+
+    function isMatchingPromoOrder(data, subtotal, discount, promo) {
+      return promo.isActive == true &&
+        isPromoTimeValid(data.promoCode, promo) &&
+        (
+          !('targetRobux' in promo) ||
+          promo.targetRobux.size() == 0 ||
+          data.robux in promo.targetRobux
+        ) &&
+        subtotal >= promo.minOrder &&
+        discount == calculateServerPromoDiscount(subtotal, promo) &&
+        data.price == subtotal - discount;
+    }
+
     function isValidOrderPromoPricing(data) {
       let hasPromo = ('promoCode' in data) && data.promoCode != '';
       let discount = ('discountAmount' in data) ? data.discountAmount : 0;
@@ -227,15 +294,12 @@ service cloud.firestore {
           (
             hasPromo &&
             exists(/databases/$(database)/documents/promos/$(data.promoCode)) &&
-            get(/databases/$(database)/documents/promos/$(data.promoCode)).data.isActive == true &&
-            (
-              !('targetRobux' in get(/databases/$(database)/documents/promos/$(data.promoCode)).data) ||
-              get(/databases/$(database)/documents/promos/$(data.promoCode)).data.targetRobux.size() == 0 ||
-              data.robux in get(/databases/$(database)/documents/promos/$(data.promoCode)).data.targetRobux
-            ) &&
-            subtotal >= get(/databases/$(database)/documents/promos/$(data.promoCode)).data.minOrder &&
-            discount == calculateServerPromoDiscount(subtotal, get(/databases/$(database)/documents/promos/$(data.promoCode)).data) &&
-            data.price == subtotal - discount
+            isMatchingPromoOrder(
+              data,
+              subtotal,
+              discount,
+              get(/databases/$(database)/documents/promos/$(data.promoCode)).data
+            )
           )
         );
     }
@@ -398,20 +462,53 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 8. Promo Codes (Direct get by exact code only; no public scraping/list)
+    // 8. Promo Codes & Flash Sale Singleton (Direct get by exact code or 'flash-sale'; no public scraping/list)
     match /promos/{promoId} {
       allow get: if isValidId(promoId);
       allow list: if isAdmin();
       allow create: if isValidId(promoId) && isAdmin() &&
-        isValidPromo(incoming(), promoId) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (
+          (promoId == 'flash-sale' && isValidFlashSalePromo(incoming(), promoId)) ||
+          (promoId != 'flash-sale' && isValidPromo(incoming(), promoId))
+        );
       allow update: if isValidId(promoId) && isAdmin() &&
-        isValidPromo(incoming(), promoId) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['discountType', 'discountValue', 'minOrder', 'maxDiscount', 'targetRobux', 'isActive', 'updatedAt']);
+        (
+          (
+            promoId == 'flash-sale' &&
+            isValidFlashSalePromo(incoming(), promoId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'code', 'autoApply', 'discountType', 'discountValue',
+              'minOrder', 'maxDiscount', 'targetRobux',
+              'startsAt', 'endsAt', 'isActive', 'updatedAt'
+            ])
+          ) ||
+          (
+            promoId != 'flash-sale' &&
+            isValidPromo(incoming(), promoId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['discountType', 'discountValue', 'minOrder', 'maxDiscount', 'targetRobux', 'isActive', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(promoId) && isAdmin();
+    }
+
+    // 9. Web Push Subscriptions (Visitors can upsert their own valid subscription; only admins can read/list/prune)
+    match /pushSubscriptions/{subId} {
+      allow get: if isValidId(subId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(subId) &&
+        isValidPushSubscription(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(subId) &&
+        isValidPushSubscription(incoming()) &&
+        incoming().endpoint == existing().endpoint &&
+        (incoming().createdAt == existing().createdAt || incoming().createdAt == request.time) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(subId) && isAdmin();
     }
   }
 }

@@ -17,6 +17,7 @@ import {
   Tag,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   onAuthStateChanged,
@@ -36,6 +37,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -58,6 +60,7 @@ import {
   AnnouncementRecord,
   BRAND_NAME,
   DEFAULT_STORE_SETTINGS,
+  FLASH_SALE_DOC_ID,
   INITIAL_ROBUX_PRODUCTS,
   NotificationRecord,
   OrderPrivateRecord,
@@ -81,7 +84,31 @@ import {
   buildOperatingHoursLabel,
   normalizeOperatingHour,
 } from '../utils/operationalHours';
+import {
+  FLASH_SALE_MAX_PERCENT,
+  FLASH_SALE_MIN_PERCENT,
+  formatFlashSaleEndText,
+  getNextFlashSaleBoundaryMs,
+  getTodayEndOfDayWib,
+  getWibCalendarParts,
+  isFlashSaleActive,
+  parseWibDateTimeInput,
+  toMillis,
+} from '../utils/promo';
 import { usePageMeta } from '../hooks/usePageMeta';
+import { useFlashSaleNotifications } from '../hooks/useFlashSaleNotifications';
+import {
+  buildFlashSaleNotification,
+  FLASH_SALE_ENDING_SOON_TEXT,
+  getFlashSaleCycleId,
+  markFlashNotifSent,
+  PromoNotificationPayload,
+} from '../utils/promoNotifications';
+import {
+  broadcastWebPushFromAdmin,
+  fetchWebPushConfig,
+  StoredPushSubscription,
+} from '../utils/webPushClient';
 
 type AdminTab = 'dashboard' | 'orders' | 'products' | 'promos' | 'notifications' | 'settings';
 
@@ -106,8 +133,11 @@ export function AdminPage() {
   const [privatePhones, setPrivatePhones] = useState<Record<string, string>>({});
   const [products, setProducts] = useState<Product[]>([]);
   const [promos, setPromos] = useState<PromoRecord[]>([]);
+  const [flashSaleDoc, setFlashSaleDoc] = useState<PromoRecord | null>(null);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
+  const [pushSubscriptions, setPushSubscriptions] = useState<StoredPushSubscription[]>([]);
+  const [pushServerConfigured, setPushServerConfigured] = useState<boolean | null>(null);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
 
   // Order filters & editing modal
@@ -139,12 +169,18 @@ export function AdminPage() {
   const [savingProduct, setSavingProduct] = useState(false);
   const [productTierFilter, setProductTierFilter] = useState<'ALL' | 'cheap' | 'mid' | 'expensive'>('ALL');
 
-  // Promo form (simple & clear 3-step builder)
-  const [promoCodeInput, setPromoCodeInput] = useState('');
-  const [promoTargetChoice, setPromoTargetChoice] = useState<string>('tier:100');
-  const [promoType, setPromoType] = useState<'percent' | 'fixed'>('percent');
-  const [promoValue, setPromoValue] = useState('12');
-  const [savingPromo, setSavingPromo] = useState(false);
+  // Flash sale (Diskon Cepat) state
+  const [flashPercent, setFlashPercent] = useState('15');
+  const [flashScope, setFlashScope] = useState<'all' | 'specific'>('all');
+  const [flashTargetRobux, setFlashTargetRobux] = useState<number[]>([100, 500]);
+  const [flashEndMode, setFlashEndMode] = useState<'today' | 'custom'>('today');
+  const [flashEndDate, setFlashEndDate] = useState(() => getWibCalendarParts(new Date()).dateStr);
+  const [flashEndTime, setFlashEndTime] = useState('23:59');
+  const [savingFlashSale, setSavingFlashSale] = useState(false);
+  const [sendingFlashAlert, setSendingFlashAlert] = useState(false);
+  const [autoNotifyPromo, setAutoNotifyPromo] = useState(true);
+  const [flashNowMs, setFlashNowMs] = useState(() => Date.now());
+  const flashFormHydratedRef = useRef(false);
 
   // Announcement form
   const [annTitle, setAnnTitle] = useState('');
@@ -387,13 +423,70 @@ export function AdminPage() {
       () => {}
     );
 
+    const unsubFlashSale = onSnapshot(
+      doc(db, 'promos', FLASH_SALE_DOC_ID),
+      (snap) => {
+        if (!snap.exists()) {
+          setFlashSaleDoc(null);
+          setFlashNowMs(Date.now());
+          return;
+        }
+        const existingFlash = {
+          id: snap.id,
+          ...snap.data({ serverTimestamps: 'estimate' }),
+        } as PromoRecord;
+        setFlashSaleDoc(existingFlash);
+        setFlashNowMs(Date.now());
+        if (!flashFormHydratedRef.current) {
+          flashFormHydratedRef.current = true;
+          if (typeof existingFlash.discountValue === 'number') {
+            setFlashPercent(String(existingFlash.discountValue));
+          }
+          const hasTargets =
+            Array.isArray(existingFlash.targetRobux) && existingFlash.targetRobux.length > 0;
+          setFlashScope(hasTargets ? 'specific' : 'all');
+          if (hasTargets) {
+            setFlashTargetRobux(existingFlash.targetRobux!);
+          }
+          const endMs = toMillis(existingFlash.endsAt);
+          if (endMs !== null) {
+            const parts = getWibCalendarParts(new Date(endMs));
+            const todayParts = getWibCalendarParts(new Date());
+            const isTodayEnd =
+              parts.dateStr === todayParts.dateStr && parts.hour === 23 && parts.minute === 59;
+            setFlashEndMode(isTodayEnd ? 'today' : 'custom');
+            setFlashEndDate(parts.dateStr);
+            setFlashEndTime(parts.timeStr);
+          }
+        }
+      },
+      (err) => {
+        reportAdminError(
+          err,
+          OperationType.GET,
+          `promos/${FLASH_SALE_DOC_ID}`,
+          'Gagal memuat status Diskon Cepat.'
+        );
+      }
+    );
+
     const promosQuery = query(collection(db, 'promos'), limit(50));
     const unsubPromos = onSnapshot(
       promosQuery,
       (snap) => {
-        setPromos(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as PromoRecord));
+        const list = snap.docs.map(
+          (d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }) as PromoRecord
+        );
+        setPromos(list);
       },
-      () => {}
+      (err) => {
+        reportAdminError(
+          err,
+          OperationType.LIST,
+          'promos',
+          'Gagal memuat daftar kode promo.'
+        );
+      }
     );
 
     const notifQuery = query(
@@ -449,14 +542,30 @@ export function AdminPage() {
       () => {}
     );
 
+    const unsubPushSubs = onSnapshot(
+      query(collection(db, 'pushSubscriptions'), limit(500)),
+      (snap) => {
+        setPushSubscriptions(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StoredPushSubscription, 'id'>) }))
+        );
+      },
+      () => {
+        setPushSubscriptions([]);
+      }
+    );
+
+    void fetchWebPushConfig().then((cfg) => setPushServerConfigured(cfg.configured));
+
     return () => {
       unsubOrders();
       unsubPrivate();
       unsubProducts();
+      unsubFlashSale();
       unsubPromos();
       unsubNotifs();
       unsubAnn();
       unsubSettings();
+      unsubPushSubs();
     };
   }, [authReady, user, isAdminVerified]);
 
@@ -532,37 +641,67 @@ export function AdminPage() {
     return Array.from(map.values()).sort((a, b) => a.robux - b.robux);
   }, [products, settings.pricePerRobux]);
 
-  const promoPreviewItems = useMemo(() => {
-    const rate = settings.pricePerRobux || 150;
-    const val = Math.max(0, Math.floor(Number(promoValue) || 0));
+  const regularPromos = useMemo(
+    () => promos.filter((p) => p.id !== FLASH_SALE_DOC_ID),
+    [promos]
+  );
 
-    let sampleRobux: number[];
-    let minOrderAuto = 0;
-
-    if (promoTargetChoice.startsWith('tier:')) {
-      const tier = Number(promoTargetChoice.slice(5)) || 100;
-      sampleRobux = [tier];
-      minOrderAuto = promoCatalogOptions.find((o) => o.robux === tier)?.price ?? tier * rate;
-    } else if (promoTargetChoice.startsWith('min:')) {
-      const minTier = Number(promoTargetChoice.slice(4)) || 100;
-      minOrderAuto = promoCatalogOptions.find((o) => o.robux === minTier)?.price ?? minTier * rate;
-      sampleRobux = promoCatalogOptions
-        .filter((o) => o.robux >= minTier)
-        .slice(0, 3)
-        .map((o) => o.robux);
-    } else {
-      sampleRobux = [100, 500, 1000];
+  useEffect(() => {
+    const boundaryMs = getNextFlashSaleBoundaryMs(flashSaleDoc, flashNowMs);
+    if (boundaryMs === null) return;
+    const remaining = boundaryMs - Date.now();
+    if (remaining <= 0) {
+      setFlashNowMs(Date.now());
+      return;
     }
+    const timer = window.setTimeout(
+      () => setFlashNowMs(Date.now()),
+      Math.min(remaining + 250, 2_147_483_647)
+    );
+    const onFocus = () => setFlashNowMs(Date.now());
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [flashSaleDoc?.isActive, flashSaleDoc?.autoApply, flashSaleDoc?.startsAt, flashSaleDoc?.endsAt, flashNowMs]);
 
-    return sampleRobux.map((r) => {
+  const flashSaleActiveNow = isFlashSaleActive(flashSaleDoc, flashNowMs);
+  const flashSaleStartMs = toMillis(flashSaleDoc?.startsAt);
+  const flashSaleEndMs = toMillis(flashSaleDoc?.endsAt);
+  const flashSalePendingStart =
+    Boolean(flashSaleDoc?.isActive) &&
+    flashSaleDoc?.autoApply === true &&
+    flashSaleStartMs !== null &&
+    flashSaleEndMs !== null &&
+    flashNowMs < flashSaleStartMs &&
+    flashNowMs <= flashSaleEndMs;
+  const flashSaleExpired =
+    Boolean(flashSaleDoc?.isActive) && flashSaleEndMs !== null && flashNowMs > flashSaleEndMs;
+
+  const flashPreviewItems = useMemo(() => {
+    const rate = settings.pricePerRobux || 150;
+    const parsedPct = Math.floor(Number(flashPercent) || 0);
+    const pct = Math.max(0, Math.min(FLASH_SALE_MAX_PERCENT, parsedPct));
+    const previewRobux =
+      flashScope === 'specific'
+        ? flashTargetRobux.slice().sort((a, b) => a - b).slice(0, 6)
+        : [100, 500];
+
+    return previewRobux.map((r) => {
       const found = promoCatalogOptions.find((o) => o.robux === r);
       const originalPrice = found ? found.price : r * rate;
-      const discount = calculatePromoDiscount(originalPrice, {
-        discountType: promoType,
-        discountValue: val,
-        minOrder: minOrderAuto,
-        maxDiscount: 0,
-      });
+      const discount =
+        pct >= FLASH_SALE_MIN_PERCENT
+          ? calculatePromoDiscount(originalPrice, {
+              discountType: 'percent',
+              discountValue: pct,
+              minOrder: 0,
+              maxDiscount: 0,
+            })
+          : 0;
       return {
         robux: r,
         originalPrice,
@@ -570,7 +709,7 @@ export function AdminPage() {
         finalPrice: Math.max(0, originalPrice - discount),
       };
     });
-  }, [promoCatalogOptions, promoTargetChoice, promoType, promoValue, settings.pricePerRobux]);
+  }, [flashPercent, flashScope, flashTargetRobux, promoCatalogOptions, settings.pricePerRobux]);
 
   const handleGoogleLogin = async () => {
     setAuthError(null);
@@ -856,63 +995,6 @@ export function AdminPage() {
     }
   };
 
-  const handleGeneratePromoCode = () => {
-    const val = Math.max(1, Math.floor(Number(promoValue) || 10));
-    const suffix = promoType === 'percent' ? `${val}` : `${Math.max(1, Math.round(val / 1000))}K`;
-    const tierHint = promoTargetChoice.startsWith('tier:')
-      ? `R${promoTargetChoice.slice(5)}`
-      : promoTargetChoice.startsWith('min:')
-        ? `MIN${promoTargetChoice.slice(4)}`
-        : '';
-    setPromoCodeInput(`ARMETT${tierHint}${suffix}`.slice(0, 24));
-  };
-
-  const handleCreatePromo = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = promoCodeInput.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-    const value = Math.floor(Number(promoValue) || 0);
-
-    if (code.length < 3 || value < 1 || (promoType === 'percent' && value > 100)) {
-      notifyToast('Kode promo minimal 3 karakter dan nilai diskon harus valid.');
-      return;
-    }
-
-    const rate = settings.pricePerRobux || 150;
-    let computedMinOrder = 0;
-    let targetRobux: number[] = [];
-
-    if (promoTargetChoice.startsWith('tier:')) {
-      const tier = Number(promoTargetChoice.slice(5)) || 100;
-      targetRobux = [tier];
-      computedMinOrder = promoCatalogOptions.find((o) => o.robux === tier)?.price ?? tier * rate;
-    } else if (promoTargetChoice.startsWith('min:')) {
-      const minTier = Number(promoTargetChoice.slice(4)) || 100;
-      computedMinOrder =
-        promoCatalogOptions.find((o) => o.robux === minTier)?.price ?? minTier * rate;
-    }
-
-    setSavingPromo(true);
-    try {
-      await setDoc(doc(db, 'promos', code), {
-        code,
-        discountType: promoType,
-        discountValue: value,
-        minOrder: computedMinOrder,
-        maxDiscount: 0,
-        targetRobux,
-        isActive: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      setPromoCodeInput('');
-      notifyToast(`Kode promo ${code} berhasil disimpan.`);
-    } catch (err) {
-      reportAdminError(err, OperationType.WRITE, `promos/${code}`, `Gagal menyimpan kode promo ${code}.`);
-    } finally {
-      setSavingPromo(false);
-    }
-  };
-
   const handleTogglePromo = async (p: PromoRecord) => {
     try {
       await updateDoc(doc(db, 'promos', p.id), {
@@ -922,6 +1004,236 @@ export function AdminPage() {
       notifyToast(p.isActive ? `Promo ${p.code} dinonaktifkan.` : `Promo ${p.code} diaktifkan.`);
     } catch (err) {
       reportAdminError(err, OperationType.UPDATE, `promos/${p.id}`, `Gagal mengubah status promo ${p.code}.`);
+    }
+  };
+
+  const handleToggleFlashTargetRobux = (robux: number) => {
+    setFlashTargetRobux((prev) =>
+      prev.includes(robux) ? prev.filter((item) => item !== robux) : [...prev, robux]
+    );
+  };
+
+  const handleActivateFlashSale = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pct = Math.floor(Number(flashPercent) || 0);
+    if (pct < FLASH_SALE_MIN_PERCENT || pct > FLASH_SALE_MAX_PERCENT) {
+      notifyToast(`Persen diskon cepat harus antara ${FLASH_SALE_MIN_PERCENT}% sampai ${FLASH_SALE_MAX_PERCENT}%.`);
+      return;
+    }
+
+    const targets =
+      flashScope === 'specific'
+        ? Array.from(new Set(flashTargetRobux)).sort((a, b) => a - b).slice(0, 50)
+        : [];
+    if (flashScope === 'specific' && targets.length === 0) {
+      notifyToast('Pilih minimal 1 paket Robux untuk Diskon Cepat.');
+      return;
+    }
+
+    const now = new Date();
+    const endsAtDate =
+      flashEndMode === 'today'
+        ? getTodayEndOfDayWib(now)
+        : parseWibDateTimeInput(flashEndDate, flashEndTime);
+
+    if (!endsAtDate) {
+      notifyToast('Tanggal atau jam berakhir WIB tidak valid.');
+      return;
+    }
+    if (endsAtDate.getTime() <= now.getTime() + 60_000) {
+      notifyToast('Waktu berakhir Diskon Cepat harus minimal 1 menit dari sekarang.');
+      return;
+    }
+
+    setSavingFlashSale(true);
+    try {
+      const ref = doc(db, 'promos', FLASH_SALE_DOC_ID);
+      const existingSnap = await getDoc(ref);
+      const existingData = existingSnap.exists() ? existingSnap.data() : null;
+      // Backdate startsAt by 2 minutes so slight client/server clock skew never leaves
+      // a newly activated flash sale stuck as "Nonaktif" on Admin, Storefront, or OrderPage.
+      const startsAtTs = Timestamp.fromMillis(now.getTime() - 2 * 60_000);
+      const endsAtTs = Timestamp.fromDate(endsAtDate);
+      const payload = {
+        code: FLASH_SALE_DOC_ID,
+        autoApply: true as const,
+        discountType: 'percent' as const,
+        discountValue: pct,
+        minOrder: 0,
+        maxDiscount: 0,
+        targetRobux: targets,
+        startsAt: startsAtTs,
+        endsAt: endsAtTs,
+        isActive: true,
+        updatedAt: serverTimestamp(),
+      };
+
+      if (existingSnap.exists() && existingData?.createdAt) {
+        await updateDoc(ref, payload);
+      } else {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: existingData?.createdAt ?? serverTimestamp(),
+        });
+      }
+
+      setFlashNowMs(Date.now());
+      const cycleId = `${endsAtDate.getTime()}-${pct}-${targets.join(',') || 'all'}`;
+      if (autoNotifyPromo) {
+        const promoPayload = buildFlashSaleNotification(
+          'activated',
+          { discountValue: pct, targetRobux: targets, endsAt: endsAtDate },
+          now
+        );
+        const pushSummary = await publishPromoNotification(promoPayload);
+        notifyToast(
+          pushSummary
+            ? `Diskon Cepat ${pct}% aktif + notifikasi terkirim (${pushSummary}).`
+            : `Diskon Cepat ${pct}% aktif + pengumuman website dibuat.`
+        );
+      } else {
+        notifyToast(`Diskon Cepat ${pct}% berhasil diaktifkan.`);
+      }
+      // Reset ending_soon/ended dedup only for this newly activated cycle implicitly via unique cycleId
+      void cycleId;
+    } catch (err) {
+      reportAdminError(
+        err,
+        OperationType.WRITE,
+        `promos/${FLASH_SALE_DOC_ID}`,
+        'Gagal mengaktifkan Diskon Cepat.'
+      );
+    } finally {
+      setSavingFlashSale(false);
+    }
+  };
+
+  const publishPromoNotification = async (
+    payload: PromoNotificationPayload
+  ): Promise<string | null> => {
+    try {
+      await addDoc(collection(db, 'announcements'), {
+        title: payload.title.slice(0, 100),
+        message: payload.message.slice(0, 400),
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      reportAdminError(
+        err,
+        OperationType.CREATE,
+        'announcements',
+        'Gagal membuat pengumuman promo di website.'
+      );
+      return null;
+    }
+
+    if (!user || pushSubscriptions.length === 0) {
+      return pushSubscriptions.length === 0 ? 'web aktif, 0 perangkat PWA' : null;
+    }
+
+    try {
+      const idToken = await user.getIdToken();
+      const result = await broadcastWebPushFromAdmin({
+        idToken,
+        subscriptions: pushSubscriptions.map((s) => ({
+          endpoint: s.endpoint,
+          p256dh: s.p256dh,
+          auth: s.auth,
+        })),
+        title: payload.title,
+        body: payload.message,
+        url: payload.url,
+        tag: payload.tag,
+      });
+
+      if (result.expiredEndpoints.length > 0) {
+        const expiredSet = new Set(result.expiredEndpoints);
+        const toDelete = pushSubscriptions.filter((s) => expiredSet.has(s.endpoint));
+        await Promise.allSettled(
+          toDelete.map((s) => deleteDoc(doc(db, 'pushSubscriptions', s.id)))
+        );
+      }
+
+      if (!result.configured) {
+        return 'web aktif, Web Push perlu VAPID di server';
+      }
+      return `${result.sent} PWA ter-notif`;
+    } catch {
+      return 'web aktif, push PWA gagal dikirim';
+    }
+  };
+
+  useFlashSaleNotifications({
+    flashSale: flashSaleDoc,
+    scope: 'admin',
+    enabled: Boolean(isAdminVerified && autoNotifyPromo),
+    showLocalNotification: false,
+    onEvent: (payload) => {
+      void publishPromoNotification(payload).then((summary) => {
+        notifyToast(
+          summary
+            ? `Notifikasi promo otomatis terkirim (${summary}).`
+            : `Notifikasi promo "${payload.title}" dibuat di website.`
+        );
+      });
+    },
+  });
+
+  const handleSendFlashEndingSoonNow = async () => {
+    if (!flashSaleDoc) return;
+    setSendingFlashAlert(true);
+    try {
+      const payload = buildFlashSaleNotification('ending_soon', flashSaleDoc, new Date());
+      const cycleId = getFlashSaleCycleId(flashSaleDoc);
+      if (cycleId) {
+        markFlashNotifSent('admin', cycleId, 'ending_soon');
+      }
+      const summary = await publishPromoNotification(payload);
+      notifyToast(
+        summary
+          ? `Pengingat "hampir habis" terkirim (${summary}).`
+          : 'Pengingat "hampir habis" diterbitkan ke website.'
+      );
+    } finally {
+      setSendingFlashAlert(false);
+    }
+  };
+
+  const handleDisableFlashSale = async () => {
+    if (!flashSaleDoc) return;
+    setSavingFlashSale(true);
+    try {
+      await updateDoc(doc(db, 'promos', FLASH_SALE_DOC_ID), {
+        isActive: false,
+        updatedAt: serverTimestamp(),
+      });
+      setFlashNowMs(Date.now());
+      if (autoNotifyPromo) {
+        const cycleId = getFlashSaleCycleId(flashSaleDoc);
+        if (cycleId) {
+          markFlashNotifSent('admin', cycleId, 'ended');
+        }
+        const endedPayload = buildFlashSaleNotification('ended', flashSaleDoc, new Date());
+        const summary = await publishPromoNotification(endedPayload);
+        notifyToast(
+          summary
+            ? `Diskon Cepat dimatikan + ucapan terima kasih terkirim (${summary}).`
+            : 'Diskon Cepat dimatikan + ucapan terima kasih dibuat di website.'
+        );
+      } else {
+        notifyToast('Diskon Cepat dimatikan.');
+      }
+    } catch (err) {
+      reportAdminError(
+        err,
+        OperationType.UPDATE,
+        `promos/${FLASH_SALE_DOC_ID}`,
+        'Gagal mematikan Diskon Cepat.'
+      );
+    } finally {
+      setSavingFlashSale(false);
     }
   };
 
@@ -947,16 +1259,43 @@ export function AdminPage() {
     if (!annTitle.trim() || !annMessage.trim()) return;
     setSavingAnn(true);
     try {
+      const title = annTitle.trim().slice(0, 100);
+      const message = annMessage.trim().slice(0, 400);
       await addDoc(collection(db, 'announcements'), {
-        title: annTitle.trim().slice(0, 100),
-        message: annMessage.trim().slice(0, 400),
+        title,
+        message,
         isActive: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
       setAnnTitle('');
       setAnnMessage('');
-      notifyToast('Pengumuman berhasil dikirim ke website pelanggan.');
+      let pushNote = '';
+      if (user && pushSubscriptions.length > 0) {
+        const idToken = await user.getIdToken();
+        const pushRes = await broadcastWebPushFromAdmin({
+          idToken,
+          subscriptions: pushSubscriptions.map((s) => ({
+            endpoint: s.endpoint,
+            p256dh: s.p256dh,
+            auth: s.auth,
+          })),
+          title,
+          body: message,
+          url: '/',
+          tag: `announcement-${Date.now()}`,
+        });
+        if (pushRes.expiredEndpoints.length > 0) {
+          const expiredSet = new Set(pushRes.expiredEndpoints);
+          await Promise.allSettled(
+            pushSubscriptions
+              .filter((s) => expiredSet.has(s.endpoint))
+              .map((s) => deleteDoc(doc(db, 'pushSubscriptions', s.id)))
+          );
+        }
+        pushNote = pushRes.configured ? ` (${pushRes.sent} PWA ter-notif)` : '';
+      }
+      notifyToast(`Pengumuman berhasil dikirim ke website pelanggan${pushNote}.`);
     } catch (err) {
       reportAdminError(err, OperationType.CREATE, 'announcements', 'Gagal mengirim pengumuman.');
     } finally {
@@ -1247,7 +1586,7 @@ export function AdminPage() {
                 : activeTab === 'products'
                   ? 'Manajemen Produk'
                   : activeTab === 'promos'
-                    ? 'Kode Promo'
+                    ? 'Diskon Cepat & Promo'
                     : activeTab === 'notifications'
                       ? 'Notifikasi & Pengumuman'
                       : 'Pengaturan Toko'}
@@ -1864,178 +2203,317 @@ export function AdminPage() {
 
           {/* TAB: PROMO CODES */}
           {activeTab === 'promos' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="space-y-6">
+              {/* DISKON CEPAT (auto-applied flash sale singleton) */}
               <form
-                onSubmit={handleCreatePromo}
-                className="lg:col-span-5 bg-white border border-[#E8DFF5] rounded-2xl p-6 space-y-5 h-fit"
+                onSubmit={handleActivateFlashSale}
+                className="bg-white border border-[#E8DFF5] rounded-2xl p-5 sm:p-6 space-y-5"
               >
-                <div>
-                  <h2 className="font-display text-base font-semibold text-[#221B30]">
-                    Buat Kode Promo
-                  </h2>
-                  <p className="text-xs text-[#625874] mt-0.5">
-                    Pilih paket, isi diskon, lalu lihat langsung harga jadinya.
-                  </p>
-                </div>
-
-                {/* 1. Pilih Paket */}
-                <div>
-                  <label className="block text-xs font-medium text-[#403652] mb-1.5">
-                    1. Paket Robux
-                  </label>
-                  <select
-                    value={promoTargetChoice}
-                    onChange={(e) => setPromoTargetChoice(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-medium text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
-                  >
-                    <option value="all">Semua Paket (10R – 2000R)</option>
-                    <optgroup label="Khusus 1 Paket">
-                      {promoCatalogOptions.map((o) => (
-                        <option key={o.robux} value={`tier:${o.robux}`}>
-                          {o.robux} Robux — {formatIDR(o.price)}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Minimal Order Paket">
-                      {[50, 100, 300, 500, 1000].map((minR) => {
-                        const minPrice =
-                          promoCatalogOptions.find((o) => o.robux === minR)?.price ??
-                          minR * (settings.pricePerRobux || 150);
-                        return (
-                          <option key={minR} value={`min:${minR}`}>
-                            Mulai {minR}R ke atas ({formatIDR(minPrice)}+)
-                          </option>
-                        );
-                      })}
-                    </optgroup>
-                  </select>
-                </div>
-
-                {/* 2. Isi Diskon */}
-                <div>
-                  <label className="block text-xs font-medium text-[#403652] mb-1.5">
-                    2. Diskon
-                  </label>
-                  <div className="flex items-stretch gap-2">
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      max={promoType === 'percent' ? 100 : 10000000}
-                      value={promoValue}
-                      onChange={(e) => setPromoValue(e.target.value)}
-                      placeholder={promoType === 'percent' ? '12' : '2000'}
-                      className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono font-semibold text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
-                    />
-                    <div className="grid grid-cols-2 p-1 bg-[#F3EFFA] rounded-xl shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPromoType('percent');
-                          if (Number(promoValue) > 100) setPromoValue('12');
-                        }}
-                        className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          promoType === 'percent'
-                            ? 'bg-white text-[#543991] shadow-xs'
-                            : 'text-[#625874]'
-                        }`}
-                      >
-                        %
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPromoType('fixed');
-                          if (Number(promoValue) < 100) setPromoValue('2000');
-                        }}
-                        className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          promoType === 'fixed'
-                            ? 'bg-white text-[#543991] shadow-xs'
-                            : 'text-[#625874]'
-                        }`}
-                      >
-                        Rp
-                      </button>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#F3EFFA] text-[#7C5CBF] flex items-center justify-center shrink-0">
+                      <Zap className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h2 className="font-display text-base font-bold text-[#221B30] uppercase tracking-wide">
+                        Diskon Cepat
+                      </h2>
+                      <p className="text-xs text-[#625874] mt-0.5">
+                        Turunkan harga otomatis di toko tanpa kode. Hanya 1 diskon cepat aktif
+                        pada satu waktu.
+                      </p>
                     </div>
                   </div>
+                  <span
+                    className={`inline-flex items-center self-start sm:self-center text-xs font-medium px-2.5 py-1 rounded-md shrink-0 ${
+                      flashSaleActiveNow
+                        ? 'bg-[#DCFCE7] text-[#166534]'
+                        : flashSalePendingStart || flashSaleExpired
+                          ? 'bg-[#FEF3C7] text-[#92400E]'
+                          : 'bg-[#F3EFFA] text-[#625874]'
+                    }`}
+                  >
+                    {flashSaleActiveNow && flashSaleDoc
+                      ? `Aktif ${flashSaleDoc.discountValue}% · ${formatFlashSaleEndText(flashSaleDoc.endsAt, new Date(flashNowMs))}`
+                      : flashSalePendingStart
+                        ? 'Menunggu mulai...'
+                        : flashSaleExpired
+                          ? 'Sudah berakhir'
+                          : 'Nonaktif'}
+                  </span>
                 </div>
 
-                {/* Live Price Result */}
-                <div className="rounded-xl bg-[#FAF9FC] border border-[#E8DFF5] p-4 space-y-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7C5CBF]">
-                    Harga Setelah Diskon
-                  </p>
-                  <div className="space-y-1.5">
-                    {promoPreviewItems.map((item) => (
-                      <div
-                        key={item.robux}
-                        className="flex items-center justify-between text-xs tabular-nums"
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-7 space-y-4">
+                    {/* Diskon % */}
+                    <div>
+                      <label
+                        htmlFor="flash-sale-percent"
+                        className="block text-xs font-medium text-[#403652] mb-1.5"
                       >
-                        <span className="font-mono font-semibold text-[#221B30]">
-                          {item.robux} Robux
-                        </span>
-                        <div className="flex items-center gap-2 font-mono">
-                          <span className="text-[#877D99] line-through">
-                            {formatIDR(item.originalPrice)}
-                          </span>
-                          <span className="text-[#625874]">→</span>
-                          <span className="text-sm font-bold text-[#7C5CBF]">
-                            {formatIDR(item.finalPrice)}
-                          </span>
+                        Diskon (%)
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-1.5">
+                          {[10, 15, 20].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setFlashPercent(String(preset))}
+                              className={`px-3 py-2 rounded-xl text-xs font-mono font-semibold transition-colors cursor-pointer ${
+                                Number(flashPercent) === preset
+                                  ? 'bg-[#7C5CBF] text-white'
+                                  : 'bg-[#F3EFFA] text-[#403652] hover:bg-[#E8DFF5]'
+                              }`}
+                            >
+                              {preset}%
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            id="flash-sale-percent"
+                            type="number"
+                            required
+                            min={FLASH_SALE_MIN_PERCENT}
+                            max={FLASH_SALE_MAX_PERCENT}
+                            value={flashPercent}
+                            onChange={(e) => setFlashPercent(e.target.value)}
+                            className="w-20 px-3 py-2 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono font-semibold text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
+                          />
+                          <span className="text-sm font-semibold text-[#625874]">%</span>
                         </div>
                       </div>
-                    ))}
+                      <p className="text-[11px] text-[#877D99] mt-1">
+                        Pilih tombol cepat atau ketik bebas ({FLASH_SALE_MIN_PERCENT}–{FLASH_SALE_MAX_PERCENT}%).
+                      </p>
+                    </div>
+
+                    {/* Berlaku untuk */}
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-[#403652]">Berlaku untuk</p>
+                      <div className="flex flex-wrap gap-4 text-sm text-[#221B30]">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="flash-scope"
+                            checked={flashScope === 'all'}
+                            onChange={() => setFlashScope('all')}
+                            className="accent-[#7C5CBF]"
+                          />
+                          <span>Semua paket</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="flash-scope"
+                            checked={flashScope === 'specific'}
+                            onChange={() => setFlashScope('specific')}
+                            className="accent-[#7C5CBF]"
+                          />
+                          <span>Paket tertentu</span>
+                        </label>
+                      </div>
+
+                      {flashScope === 'specific' && (
+                        <div className="rounded-xl bg-[#FAF9FC] border border-[#E8DFF5] p-3 space-y-2">
+                          <div className="flex flex-wrap gap-1.5">
+                            {promoCatalogOptions.map((opt) => {
+                              const selected = flashTargetRobux.includes(opt.robux);
+                              return (
+                                <button
+                                  key={opt.robux}
+                                  type="button"
+                                  onClick={() => handleToggleFlashTargetRobux(opt.robux)}
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer tabular-nums ${
+                                    selected
+                                      ? 'bg-[#7C5CBF] text-white'
+                                      : 'bg-white border border-[#E8DFF5] text-[#403652] hover:bg-[#F3EFFA]'
+                                  }`}
+                                >
+                                  {opt.robux}R
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <p className="text-[11px] text-[#625874]">
+                            {flashTargetRobux.length === 0
+                              ? 'Belum ada paket dipilih.'
+                              : `${flashTargetRobux.length} paket dipilih: ${flashTargetRobux
+                                  .slice()
+                                  .sort((a, b) => a - b)
+                                  .map((r) => `${r}R`)
+                                  .join(', ')}`}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Berakhir */}
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-[#403652]">Berakhir</p>
+                      <div className="flex flex-wrap gap-4 text-sm text-[#221B30]">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="flash-end"
+                            checked={flashEndMode === 'today'}
+                            onChange={() => setFlashEndMode('today')}
+                            className="accent-[#7C5CBF]"
+                          />
+                          <span>Hari ini jam 23.59 WIB</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="flash-end"
+                            checked={flashEndMode === 'custom'}
+                            onChange={() => setFlashEndMode('custom')}
+                            className="accent-[#7C5CBF]"
+                          />
+                          <span>Pilih tanggal &amp; jam WIB</span>
+                        </label>
+                      </div>
+
+                      {flashEndMode === 'custom' && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <input
+                            type="date"
+                            required
+                            value={flashEndDate}
+                            onChange={(e) => setFlashEndDate(e.target.value)}
+                            className="px-3 py-2 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
+                          />
+                          <input
+                            type="time"
+                            required
+                            value={flashEndTime}
+                            onChange={(e) => setFlashEndTime(e.target.value)}
+                            className="px-3 py-2 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
+                          />
+                          <span className="text-xs font-medium text-[#625874]">WIB</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Pratinjau & Aksi */}
+                  <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                    <div className="rounded-xl bg-[#FAF9FC] border border-[#E8DFF5] p-4 space-y-2.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7C5CBF]">
+                        Pratinjau Harga
+                      </p>
+                      {flashPreviewItems.length === 0 ? (
+                        <p className="text-xs text-[#625874]">
+                          Pilih minimal 1 paket untuk melihat pratinjau.
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {flashPreviewItems.map((item) => (
+                            <div
+                              key={item.robux}
+                              className="flex items-center justify-between gap-2 text-xs tabular-nums"
+                            >
+                              <span className="font-mono font-semibold text-[#221B30]">
+                                {item.robux} R
+                              </span>
+                              <div className="flex items-center gap-1.5 font-mono">
+                                <span className="text-[#877D99] line-through">
+                                  {formatIDR(item.originalPrice)}
+                                </span>
+                                <span className="text-[#625874]">→</span>
+                                <span className="text-sm font-bold text-[#7C5CBF]">
+                                  {formatIDR(item.finalPrice)}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl bg-[#F3EFFA]/70 border border-[#E8DFF5] p-3.5 space-y-2.5">
+                      <label className="flex items-start gap-2.5 text-xs text-[#221B30] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={autoNotifyPromo}
+                          onChange={(e) => setAutoNotifyPromo(e.target.checked)}
+                          className="mt-0.5 accent-[#7C5CBF]"
+                        />
+                        <span className="leading-relaxed">
+                          <strong className="font-semibold">
+                            Otomatis kirim notifikasi website &amp; PWA
+                          </strong>
+                          <br />
+                          <span className="text-[#625874]">
+                            Saat aktif, saat hampir habis (&ldquo;{FLASH_SALE_ENDING_SOON_TEXT}&rdquo;),
+                            dan ucapan terima kasih saat berakhir.
+                          </span>
+                        </span>
+                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#625874] pt-1 border-t border-[#E8DFF5]">
+                        <span className="tabular-nums">
+                          {pushSubscriptions.length} perangkat PWA terdaftar ·{' '}
+                          {pushServerConfigured === true
+                            ? 'Web Push server aktif'
+                            : pushServerConfigured === false
+                              ? 'Web Push perlu VAPID di server'
+                              : 'Memeriksa Web Push...'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('notifications')}
+                          className="font-medium text-[#7C5CBF] hover:underline cursor-pointer"
+                        >
+                          Kelola Notifikasi →
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="submit"
+                        disabled={savingFlashSale}
+                        className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] disabled:opacity-60 transition-colors cursor-pointer"
+                      >
+                        {savingFlashSale ? 'Menyimpan...' : 'Aktifkan Diskon'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDisableFlashSale()}
+                        disabled={savingFlashSale || !flashSaleDoc?.isActive}
+                        className="py-2.5 px-4 rounded-xl border border-[#E8DFF5] bg-white text-sm font-medium text-[#403652] hover:bg-[#F3EFFA] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                      >
+                        Matikan
+                      </button>
+                    </div>
+
+                    {flashSaleActiveNow && (
+                      <button
+                        type="button"
+                        disabled={sendingFlashAlert}
+                        onClick={() => void handleSendFlashEndingSoonNow()}
+                        className="w-full py-2 px-3 rounded-xl border border-[#FDE68A] bg-[#FEF3C7] text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/70 disabled:opacity-60 transition-colors cursor-pointer"
+                      >
+                        {sendingFlashAlert
+                          ? 'Mengirim pengingat...'
+                          : 'Kirim Pengingat "Hampir Habis" Sekarang'}
+                      </button>
+                    )}
                   </div>
                 </div>
-
-                {/* 3. Nama Kode Promo */}
-                <div>
-                  <label className="block text-xs font-medium text-[#403652] mb-1.5">
-                    3. Kode Promo
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      required
-                      value={promoCodeInput}
-                      onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
-                      placeholder="Contoh: ARMETT12"
-                      maxLength={24}
-                      className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleGeneratePromoCode}
-                      className="px-3 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-xs font-medium text-[#543991] hover:bg-[#F3EFFA] whitespace-nowrap cursor-pointer"
-                    >
-                      Otomatis
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={savingPromo}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  {savingPromo ? 'Menyimpan...' : 'Simpan Kode Promo'}
-                </button>
               </form>
 
-              <div className="lg:col-span-7 bg-white border border-[#E8DFF5] rounded-2xl overflow-hidden h-fit">
-                <div className="px-5 py-3.5 border-b border-[#E8DFF5] flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-[#221B30]">
-                    Daftar Kode Promo ({promos.length})
-                  </h3>
-                </div>
+              {regularPromos.length > 0 && (
+                <div className="bg-white border border-[#E8DFF5] rounded-2xl overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-[#E8DFF5] flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-[#221B30]">
+                      Daftar Kode Promo ({regularPromos.length})
+                    </h3>
+                  </div>
 
-                {promos.length === 0 ? (
-                  <p className="p-10 text-center text-sm text-[#625874]">
-                    Belum ada kode promo. Buat kode pertama di sebelah kiri.
-                  </p>
-                ) : (
                   <div className="divide-y divide-[#E8DFF5]">
-                    {promos.map((p) => {
+                    {regularPromos.map((p) => {
                       const hasTargets = Array.isArray(p.targetRobux) && p.targetRobux.length > 0;
                       const rate = settings.pricePerRobux || 150;
                       const targetSummary = hasTargets
@@ -2092,8 +2570,8 @@ export function AdminPage() {
                       );
                     })}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           )}
 

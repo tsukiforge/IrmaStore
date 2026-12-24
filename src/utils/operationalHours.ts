@@ -127,11 +127,18 @@ export function buildFastTrackWaUrl(params: {
   username?: string;
   robux?: number;
   price?: number;
+  promoCode?: string;
+  discountAmount?: number;
   storeName?: string;
 }): string {
   const digits = (params.adminPhone || '62895406016635').replace(/\D/g, '');
   const cleanPhone = digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
   const brand = params.storeName || 'ArmettStore';
+  const hasDiscount = Boolean(
+    params.price !== undefined && params.discountAmount && params.discountAmount > 0
+  );
+  const originalPrice = hasDiscount ? (params.price || 0) + (params.discountAmount || 0) : 0;
+  const discountLabel = params.promoCode === 'flash-sale' ? 'Diskon Cepat' : params.promoCode || 'Promo';
   const lines = [
     `Halo Admin *${brand}*,`,
     `Saya sudah membuat pesanan dan ingin konfirmasi agar diproses lebih cepat (jika admin aktif).`,
@@ -139,6 +146,12 @@ export function buildFastTrackWaUrl(params: {
     `Order ID   : ${params.orderId}`,
     ...(params.username ? [`Username   : @${params.username.replace(/^@/, '')}`] : []),
     ...(params.robux ? [`Paket      : ${Math.round(params.robux).toLocaleString('id-ID')} Robux`] : []),
+    ...(hasDiscount
+      ? [
+          `Harga Asli : Rp${Math.round(originalPrice).toLocaleString('id-ID')}`,
+          `Diskon     : ${discountLabel} (-Rp${Math.round(params.discountAmount || 0).toLocaleString('id-ID')})`,
+        ]
+      : []),
     ...(params.price ? [`Total      : Rp${Math.round(params.price).toLocaleString('id-ID')}`] : []),
     `────────────────────`,
     `Terima kasih.`,
@@ -153,12 +166,17 @@ export function buildPaymentProofWaUrl(params: {
   robux: number;
   price: number;
   operationalNotice: string;
+  promoCode?: string;
+  discountAmount?: number;
   storeName?: string;
 }): string {
   const digits = (params.adminPhone || '62895406016635').replace(/\D/g, '');
   const cleanPhone = digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
   const brand = params.storeName || 'ArmettStore';
   const cleanUsername = params.username.trim().replace(/^@/, '');
+  const hasDiscount = Boolean(params.discountAmount && params.discountAmount > 0);
+  const originalPrice = hasDiscount ? params.price + (params.discountAmount || 0) : params.price;
+  const discountLabel = params.promoCode === 'flash-sale' ? 'Diskon Cepat' : params.promoCode || 'Promo';
   const lines = [
     '*BUKTI PEMBAYARAN*',
     `Halo Admin *${brand}*,`,
@@ -167,6 +185,12 @@ export function buildPaymentProofWaUrl(params: {
     `Order ID   : ${params.orderId}`,
     `Username   : @${cleanUsername}`,
     `Jumlah     : ${Math.round(params.robux).toLocaleString('id-ID')} Robux`,
+    ...(hasDiscount
+      ? [
+          `Harga Asli : Rp${Math.round(originalPrice).toLocaleString('id-ID')}`,
+          `Diskon     : ${discountLabel} (-Rp${Math.round(params.discountAmount || 0).toLocaleString('id-ID')})`,
+        ]
+      : []),
     `Total      : Rp${Math.round(params.price).toLocaleString('id-ID')}`,
     `Status     : Sudah dibayar via QRIS`,
     `Jadwal     : ${params.operationalNotice}`,

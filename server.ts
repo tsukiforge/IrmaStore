@@ -4,6 +4,12 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { extractClientIp, lookupRobloxUsername } from './api/_lib/robloxLookup';
+import {
+  getWebPushConfig,
+  sanitizeBroadcastMessage,
+  sendWebPushBroadcast,
+  verifyAdminBearerToken,
+} from './api/_lib/webPush';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,6 +34,49 @@ async function startServer() {
       res.setHeader('Retry-After', String(result.retryAfterSeconds));
     }
     res.setHeader('Cache-Control', result.status === 200 && result.body.exists ? 'public, max-age=60' : 'no-store');
+    res.status(result.status).json(result.body);
+  });
+
+  app.get('/api/push/config', (_req, res) => {
+    const cfg = getWebPushConfig();
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      configured: cfg.configured,
+      publicKey: cfg.configured ? cfg.publicKey : null,
+    });
+  });
+
+  app.post('/api/push/broadcast', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authCheck = await verifyAdminBearerToken(req.headers.authorization);
+    if (!authCheck.ok) {
+      res.status(401).json({
+        ok: false,
+        configured: false,
+        sent: 0,
+        failed: 0,
+        expiredEndpoints: [],
+        error: authCheck.error || 'Tidak diizinkan.',
+      });
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const message = sanitizeBroadcastMessage(body);
+    if (!message) {
+      res.status(400).json({
+        ok: false,
+        configured: false,
+        sent: 0,
+        failed: 0,
+        expiredEndpoints: [],
+        error: 'Judul atau isi notifikasi tidak valid.',
+      });
+      return;
+    }
+
+    const subscriptions = Array.isArray(body.subscriptions) ? body.subscriptions : [];
+    const result = await sendWebPushBroadcast(message, subscriptions);
     res.status(result.status).json(result.body);
   });
 

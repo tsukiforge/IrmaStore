@@ -44,6 +44,7 @@ import {
   hasPaidWaRedirected,
   markPaidWaRedirected,
 } from '../utils/operationalHours';
+import { subscribeCurrentDeviceToWebPush } from '../utils/webPushClient';
 import { usePageMeta } from '../hooks/usePageMeta';
 
 function formatCountdown(remainingMs: number): string {
@@ -333,9 +334,18 @@ export function OrderStatusPage() {
     navigate(`/pesanan/${encodeURIComponent(clean)}`);
   };
 
+  useEffect(() => {
+    if (notifPerm === 'granted') {
+      void subscribeCurrentDeviceToWebPush();
+    }
+  }, [notifPerm]);
+
   const handleEnableNotifications = async () => {
     const res = await requestNotificationPermission();
     setNotifPerm(res);
+    if (res === 'granted') {
+      void subscribeCurrentDeviceToWebPush();
+    }
   };
 
   const handleCopyOrderId = async () => {
@@ -516,6 +526,8 @@ export function OrderStatusPage() {
                     username: order.robloxUsername,
                     robux: order.robux,
                     price: order.price,
+                    promoCode: order.promoCode,
+                    discountAmount: order.discountAmount,
                     operationalNotice: effectiveOperationalNotice,
                     storeName,
                   })}
@@ -663,6 +675,24 @@ export function OrderStatusPage() {
                   {order.robux.toLocaleString('id-ID')} Robux
                 </span>
               </div>
+              {Boolean(order.discountAmount && order.discountAmount > 0) && (
+                <>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-[#625874] shrink-0">Harga asli</span>
+                    <span className="font-mono text-[#877D99] line-through tabular-nums">
+                      {formatIDR(order.price + (order.discountAmount || 0))}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-[#625874] shrink-0">
+                      Diskon ({order.promoCode === 'flash-sale' ? 'Diskon Cepat' : order.promoCode || 'Promo'})
+                    </span>
+                    <span className="font-mono font-medium text-[#166534] tabular-nums">
+                      -{formatIDR(order.discountAmount || 0)}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between gap-3">
                 <span className="text-[#625874] shrink-0">Total</span>
                 <span className="font-mono font-semibold text-[#221B30] tabular-nums">
@@ -714,6 +744,8 @@ export function OrderStatusPage() {
                       username: order.robloxUsername,
                       robux: order.robux,
                       price: order.price,
+                      promoCode: order.promoCode,
+                      discountAmount: order.discountAmount,
                       storeName,
                     })}
                     target="_blank"
