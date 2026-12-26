@@ -199,11 +199,22 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isAllowedPushEndpoint(endpoint) {
+      return endpoint is string &&
+        endpoint.size() >= 16 &&
+        endpoint.size() <= 1024 &&
+        (
+          endpoint.matches('^https://fcm\\.googleapis\\.com/.*') ||
+          endpoint.matches('^https://updates\\.push\\.services\\.mozilla\\.com/.*') ||
+          endpoint.matches('^https://web\\.push\\.apple\\.com/.*') ||
+          endpoint.matches('^https://[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)*\\.notify\\.windows\\.com(/.*)?$')
+        );
+    }
+
     function isValidPushSubscription(data) {
       return data.keys().hasAll(['endpoint', 'p256dh', 'auth', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['endpoint', 'p256dh', 'auth', 'userAgent', 'createdAt', 'updatedAt']) &&
-        data.endpoint is string && data.endpoint.size() >= 16 && data.endpoint.size() <= 1024 &&
-        data.endpoint.matches('^https://.+') &&
+        isAllowedPushEndpoint(data.endpoint) &&
         data.p256dh is string && data.p256dh.size() >= 16 && data.p256dh.size() <= 256 &&
         data.auth is string && data.auth.size() >= 8 && data.auth.size() <= 128 &&
         (!('userAgent' in data) || (data.userAgent is string && data.userAgent.size() <= 200)) &&

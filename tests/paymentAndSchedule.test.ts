@@ -48,6 +48,12 @@ import {
   saveOrderEntry,
   StorageLike,
 } from '../src/utils/orderExpiry.js';
+import {
+  getBootstrapAdminEmails,
+  isAllowedPushEndpoint,
+  sanitizePushSubscription,
+  verifyAdminBearerToken,
+} from '../api/_lib/webPush.js';
 
 test('admin status transition matrix allows manual fulfillment from Pending', () => {
   assert.equal(ALLOWED_ADMIN_ORDER_TRANSITIONS.Pending.includes('Paid'), true);
@@ -500,6 +506,131 @@ test('saved orders localStorage prunes expired entries, deduplicates, and cleans
     ),
     [{ orderId: 'ARM-VALID-1', publicUntilMs: longUntil }]
   );
+});
+
+test('push endpoint allowlist only accepts official FCM, Mozilla, Apple, and Windows WNS hosts', () => {
+  const validKeys = {
+    p256dh: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U',
+    auth: 'tBHItJI5svbpez7KI4CCXg',
+  };
+
+  const allowedEndpoints = [
+    'https://fcm.googleapis.com/fcm/send/abc123',
+    'https://updates.push.services.mozilla.com/wpush/v2/abc123',
+    'https://web.push.apple.com/QH123456',
+    'https://wns2-sg2p.notify.windows.com/w/?token=abc123',
+    'https://db5.sub.notify.windows.com/w/?token=xyz',
+  ];
+  for (const endpoint of allowedEndpoints) {
+    assert.equal(isAllowedPushEndpoint(endpoint), true, `Expected allowed: ${endpoint}`);
+    assert.deepEqual(sanitizePushSubscription({ endpoint, ...validKeys }), {
+      endpoint,
+      ...validKeys,
+    });
+  }
+
+  const rejectedEndpoints = [
+    'http://fcm.googleapis.com/fcm/send/abc123',
+    'https://evil.example.com/push/abc123',
+    'https://fcm.googleapis.com.evil.com/fcm/send/abc123',
+    'https://updates.push.services.mozilla.com.evil.com/push',
+    'https://web.push.apple.com:8443/abc123',
+    'https://user:pass@fcm.googleapis.com/fcm/send/abc123',
+    'https://evil.com/foo.notify.windows.com',
+    'https://notify.windows.com/w/?token=abc',
+    'https://evilnotify.windows.com/w/?token=abc',
+    'https://127.0.0.1/internal',
+  ];
+  for (const endpoint of rejectedEndpoints) {
+    assert.equal(isAllowedPushEndpoint(endpoint), false, `Expected rejected: ${endpoint}`);
+    assert.equal(sanitizePushSubscription({ endpoint, ...validKeys }), null);
+  }
+});
+
+test('verifyAdminBearerToken relies on admins/{uid} role and optional ADMIN_BOOTSTRAP_EMAILS env only', async () => {
+  const prevApiKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevBootstrap = process.env.ADMIN_BOOTSTRAP_EMAILS;
+  const prevFetch = globalThis.fetch;
+
+  process.env.FIREBASE_WEB_API_KEY = 'test-api-key';
+  delete process.env.ADMIN_BOOTSTRAP_EMAILS;
+
+  assert.equal(getBootstrapAdminEmails('').size, 0);
+  assert.deepEqual([...getBootstrapAdminEmails(' Owner@Example.com , second@example.com ')], [
+    'owner@example.com',
+    'second@example.com',
+  ]);
+
+  let currentLookupUser = { localId: 'uid-1', email: 'someone@example.com', emailVerified: true };
+  let currentAdminDocStatus = 200;
+  let currentAdminRole = 'pending';
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      return new Response(JSON.stringify({ users: [currentLookupUser] }), { status: 200 });
+    }
+    if (url.includes('firestore.googleapis.com/v1/projects/')) {
+      return new Response(
+        JSON.stringify({ fields: { role: { stringValue: currentAdminRole } } }),
+        { status: currentAdminDocStatus }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    // 1. Even with a verified email, pending role is denied when env is unset
+    const pendingRes = await verifyAdminBearerToken('Bearer valid-token');
+    assert.equal(pendingRes.ok, false);
+
+    // 2. Missing admins/{uid} doc is denied
+    currentAdminDocStatus = 404;
+    const missingDocRes = await verifyAdminBearerToken('Bearer valid-token');
+    assert.equal(missingDocRes.ok, false);
+
+    // 3. Previously hardcoded email is NOT trusted without admins/{uid} or env var
+    currentLookupUser = {
+      localId: 'uid-legacy',
+      email: 'legacy-owner@example.com',
+      emailVerified: true,
+    };
+    const noHardcodeRes = await verifyAdminBearerToken('Bearer valid-token');
+    assert.equal(noHardcodeRes.ok, false);
+
+    // 4. Firestore admins/{uid} with role == 'admin' succeeds
+    currentAdminDocStatus = 200;
+    currentAdminRole = 'admin';
+    const firestoreAdminRes = await verifyAdminBearerToken('Bearer valid-token');
+    assert.equal(firestoreAdminRes.ok, true);
+    assert.equal(firestoreAdminRes.uid, 'uid-legacy');
+
+    // 5. Env-based ADMIN_BOOTSTRAP_EMAILS succeeds only when emailVerified is true
+    currentAdminDocStatus = 404;
+    currentAdminRole = 'pending';
+    process.env.ADMIN_BOOTSTRAP_EMAILS = 'env-admin@example.com';
+    currentLookupUser = {
+      localId: 'uid-env',
+      email: 'env-admin@example.com',
+      emailVerified: false,
+    };
+    assert.equal((await verifyAdminBearerToken('Bearer valid-token')).ok, false);
+
+    currentLookupUser = {
+      localId: 'uid-env',
+      email: 'env-admin@example.com',
+      emailVerified: true,
+    };
+    const envAdminRes = await verifyAdminBearerToken('Bearer valid-token');
+    assert.equal(envAdminRes.ok, true);
+    assert.equal(envAdminRes.uid, 'uid-env');
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevApiKey;
+    if (prevBootstrap === undefined) delete process.env.ADMIN_BOOTSTRAP_EMAILS;
+    else process.env.ADMIN_BOOTSTRAP_EMAILS = prevBootstrap;
+  }
 });
 
 

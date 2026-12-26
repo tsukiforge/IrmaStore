@@ -44,7 +44,6 @@ import {
 } from 'firebase/firestore';
 import {
   auth,
-  BOOTSTRAPPED_ADMIN_EMAILS,
   db,
   googleProvider,
   handleFirestoreError,
@@ -245,19 +244,6 @@ export function AdminPage() {
         setAdminDocSaved(true);
         const role = String(adminSnap.data()?.role || '').toLowerCase();
         setIsAdminVerified(role === 'admin');
-      } else if (
-        currentUser.emailVerified &&
-        currentUser.email &&
-        BOOTSTRAPPED_ADMIN_EMAILS.includes(currentUser.email.toLowerCase())
-      ) {
-        await setDoc(adminDocRef, {
-          email: currentUser.email,
-          name: (currentUser.displayName || `Admin ${BRAND_NAME}`).slice(0, 80),
-          role: 'admin',
-          createdAt: serverTimestamp(),
-        });
-        setAdminDocSaved(true);
-        setIsAdminVerified(true);
       } else {
         await setDoc(adminDocRef, {
           email: resolvedEmail || '(email disembunyikan)',
@@ -544,7 +530,7 @@ export function AdminPage() {
     );
 
     const unsubPushSubs = onSnapshot(
-      query(collection(db, 'pushSubscriptions'), limit(500)),
+      query(collection(db, 'pushSubscriptions'), orderBy('updatedAt', 'desc'), limit(500)),
       (snap) => {
         setPushSubscriptions(
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StoredPushSubscription, 'id'>) }))
@@ -1143,6 +1129,7 @@ export function AdminPage() {
           endpoint: s.endpoint,
           p256dh: s.p256dh,
           auth: s.auth,
+          updatedAt: s.updatedAt,
         })),
         title: payload.title,
         body: payload.message,
@@ -1281,6 +1268,7 @@ export function AdminPage() {
             endpoint: s.endpoint,
             p256dh: s.p256dh,
             auth: s.auth,
+            updatedAt: s.updatedAt,
           })),
           title,
           body: message,

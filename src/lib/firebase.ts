@@ -52,17 +52,8 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export { app, firebaseConfig };
 
-export const BOOTSTRAPPED_ADMIN_EMAILS = ['faizinu61@gmail.com', 'rtxalham@gmail.com'];
-
 export async function checkIsUserAdmin(currentUser: User | null): Promise<boolean> {
   if (!currentUser) return false;
-  if (
-    currentUser.emailVerified &&
-    currentUser.email &&
-    BOOTSTRAPPED_ADMIN_EMAILS.includes(currentUser.email.toLowerCase())
-  ) {
-    return true;
-  }
   try {
     const snap = await getDoc(doc(db, 'admins', currentUser.uid));
     if (!snap.exists()) return false;

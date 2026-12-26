@@ -25,10 +25,53 @@ export interface BroadcastResult {
   };
 }
 
-const BOOTSTRAPPED_ADMIN_EMAILS = new Set(['faizinu61@gmail.com', 'rtxalham@gmail.com']);
 const DEFAULT_PROJECT_ID = 'server-ba906';
 const DEFAULT_DATABASE_ID = 'ai-studio-dd011683-6703-4df6-8b27-3c8a1fff44bd';
 const MAX_SUBSCRIPTIONS_PER_BATCH = 500;
+const ALLOWED_PUSH_PREFIXES = [
+  'https://fcm.googleapis.com/',
+  'https://updates.push.services.mozilla.com/',
+  'https://web.push.apple.com/',
+] as const;
+
+export function getBootstrapAdminEmails(envValue = process.env.ADMIN_BOOTSTRAP_EMAILS): Set<string> {
+  if (!envValue) return new Set();
+  return new Set(
+    envValue
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+export function isAllowedPushEndpoint(endpoint: string): boolean {
+  if (!endpoint || endpoint.length < 16 || endpoint.length > 1024) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+    return false;
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (
+    ALLOWED_PUSH_PREFIXES.some(
+      (prefix) => endpoint.startsWith(prefix) && hostname === new URL(prefix).hostname
+    )
+  ) {
+    return true;
+  }
+  if (
+    hostname.endsWith('.notify.windows.com') &&
+    hostname.length > '.notify.windows.com'.length &&
+    /^[a-z0-9-]+(\.[a-z0-9-]+)*\.notify\.windows\.com$/.test(hostname)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export function getWebPushConfig(): {
   configured: boolean;
@@ -100,11 +143,12 @@ export async function verifyAdminBearerToken(authHeader?: string | string[]): Pr
     }
 
     const email = (user.email || '').toLowerCase();
-    if (user.emailVerified && email && BOOTSTRAPPED_ADMIN_EMAILS.has(email)) {
+    const bootstrapAdmins = getBootstrapAdminEmails();
+    if (user.emailVerified && email && bootstrapAdmins.has(email)) {
       return { ok: true, uid: user.localId, email };
     }
 
-    // Secondary check: verify role == 'admin' in Firestore using the caller's own ID token
+    // Verify role == 'admin' in Firestore using the caller's own ID token
     const projectId = getFirebaseProjectId();
     const databaseId = getFirebaseDatabaseId();
     const adminDocRes = await fetch(
@@ -141,11 +185,25 @@ export function sanitizePushSubscription(raw: unknown): PushSubscriptionPayload 
   const p256dh = typeof obj.p256dh === 'string' ? obj.p256dh.trim() : '';
   const auth = typeof obj.auth === 'string' ? obj.auth.trim() : '';
 
-  if (!endpoint.startsWith('https://') || endpoint.length > 1024) return null;
+  if (!isAllowedPushEndpoint(endpoint)) return null;
   if (p256dh.length < 16 || p256dh.length > 256) return null;
   if (auth.length < 8 || auth.length > 128) return null;
 
   return { endpoint, p256dh, auth };
+}
+
+function getSubscriptionUpdatedMs(raw: unknown): number {
+  if (!raw || typeof raw !== 'object') return 0;
+  const ts = (raw as Record<string, unknown>).updatedAt;
+  if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+  if (typeof ts === 'string') {
+    const ms = Date.parse(ts);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (ts && typeof ts === 'object' && 'seconds' in ts && typeof (ts as { seconds: unknown }).seconds === 'number') {
+    return (ts as { seconds: number }).seconds * 1000;
+  }
+  return 0;
 }
 
 export function sanitizeBroadcastMessage(raw: unknown): BroadcastMessagePayload | null {
@@ -182,9 +240,12 @@ export async function sendWebPushBroadcast(
     };
   }
 
+  const sortedSubscriptions = [...rawSubscriptions].sort(
+    (a, b) => getSubscriptionUpdatedMs(b) - getSubscriptionUpdatedMs(a)
+  );
   const seen = new Set<string>();
   const validSubs: PushSubscriptionPayload[] = [];
-  for (const item of rawSubscriptions) {
+  for (const item of sortedSubscriptions) {
     if (validSubs.length >= MAX_SUBSCRIPTIONS_PER_BATCH) break;
     const sub = sanitizePushSubscription(item);
     if (!sub || seen.has(sub.endpoint)) continue;

@@ -106,7 +106,27 @@ export async function subscribeCurrentDeviceToWebPush(): Promise<
     const endpoint = json.endpoint || '';
     const p256dh = json.keys?.p256dh || '';
     const authKey = json.keys?.auth || '';
-    if (!endpoint.startsWith('https://') || !p256dh || !authKey) {
+    const isAllowedEndpoint = (() => {
+      try {
+        const parsed = new URL(endpoint);
+        const host = parsed.hostname.toLowerCase();
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+          return false;
+        }
+        return (
+          (endpoint.startsWith('https://fcm.googleapis.com/') && host === 'fcm.googleapis.com') ||
+          (endpoint.startsWith('https://updates.push.services.mozilla.com/') &&
+            host === 'updates.push.services.mozilla.com') ||
+          (endpoint.startsWith('https://web.push.apple.com/') && host === 'web.push.apple.com') ||
+          (host.endsWith('.notify.windows.com') &&
+            host.length > '.notify.windows.com'.length &&
+            /^[a-z0-9-]+(\.[a-z0-9-]+)*\.notify\.windows\.com$/.test(host))
+        );
+      } catch {
+        return false;
+      }
+    })();
+    if (!isAllowedEndpoint || !p256dh || !authKey) {
       return 'error';
     }
 
@@ -129,7 +149,7 @@ export async function subscribeCurrentDeviceToWebPush(): Promise<
 
 export async function broadcastWebPushFromAdmin(params: {
   idToken: string;
-  subscriptions: Array<{ endpoint: string; p256dh: string; auth: string }>;
+  subscriptions: Array<{ endpoint: string; p256dh: string; auth: string; updatedAt?: unknown }>;
   title: string;
   body: string;
   url?: string;
