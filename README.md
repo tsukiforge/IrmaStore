@@ -8,112 +8,44 @@ Website: [https://armetstoreeee.my.id](https://armetstoreeee.my.id)
 
 - Katalog paket Robux dan kalkulator nominal custom.
 - Cek profil dan avatar username Roblox secara real-time.
-- Dukungan kode promo.
+- Dukungan kode promo dan flash sale.
 - Pembayaran QRIS dengan konfirmasi manual via WhatsApp admin.
-- Pelacakan status pesanan lewat halaman `/pesanan/:orderId`.
-- Panel admin (`/admin`) untuk mengelola produk, promo, pengumuman, pengaturan toko, dan status pesanan.
-- Dukungan Progressive Web App (PWA).
+- Pelacakan status pesanan dengan masa berlaku tautan 24 jam dan bukti pesanan berbentuk gambar (PNG).
+- Dukungan Progressive Web App (PWA) dan notifikasi promo (opsional).
+- Dukungan bahasa Indonesia dan Inggris untuk halaman pembeli.
 - Informasi jam proses operasional setiap hari pukul **07.00–23.00 WIB**.
 
 ## Teknologi
 
-- React
-- TypeScript
-- Vite
-- Tailwind CSS
+- React & TypeScript
+- Vite & Tailwind CSS
 - Firebase (Firestore & Authentication)
-- Vercel
+- Vercel (hosting & serverless API)
 
 ## Alur Pemesanan
 
-1. Pelanggan memilih paket Robux di halaman utama (`/order/:productId`) atau nominal custom (`/order/custom?robux=N`).
-2. Sistem memvalidasi username Roblox lewat endpoint `/api/roblox/lookup` dan menghitung harga/promo yang tervalidasi oleh `firestore.rules`.
-3. Pesanan dibuat langsung ke Cloud Firestore (`orders` + `orderPrivate` dalam satu `writeBatch`) dengan status awal `Pending`.
-4. Pelanggan diarahkan ke `/pesanan/:orderId`, membayar lewat **QRIS**, lalu mengirim **bukti pembayaran secara manual melalui WhatsApp admin**.
-5. Admin memeriksa kecocokan **Order ID** dan bukti transfer di `/admin` sebelum mengubah status pesanan (`Pending` → `Paid` → `Processing` → `Completed` / `Cancelled`) dan mengirim Robux.
+1. Pelanggan memilih paket Robux atau nominal custom.
+2. Sistem memvalidasi username Roblox dan menghitung harga/promo yang berlaku.
+3. Pesanan dibuat dengan status awal `Pending`.
+4. Pelanggan membayar lewat **QRIS**, lalu mengirim bukti pembayaran secara manual melalui WhatsApp admin.
+5. Admin memeriksa **Order ID** dan bukti transfer sebelum mengubah status pesanan hingga `Completed`.
 
-Jam proses pesanan setiap hari: **07.00–23.00 WIB** (pesanan di luar jam tersebut diproses mulai pukul 07.00 WIB).
-
-## Struktur Folder
-
-```text
-.
-├── api/
-│   ├── _lib/
-│   │   └── robloxLookup.ts
-│   └── roblox/
-│       └── lookup.ts
-├── public/
-│   ├── assets/aistudio/
-│   ├── apple-touch-icon.png
-│   ├── googlea2565c3f37126c92.html
-│   ├── icon.svg
-│   ├── og-image.png
-│   ├── pwa-192x192.png
-│   ├── pwa-512x512.png
-│   ├── pwa-maskable-512x512.png
-│   ├── robots.txt
-│   └── sitemap.xml
-├── src/
-│   ├── assets/images/
-│   ├── components/
-│   │   ├── ErrorBoundary.tsx
-│   │   ├── Navbar.tsx
-│   │   ├── OfflineIndicator.tsx
-│   │   └── PWAInstallButton.tsx
-│   ├── config/
-│   │   └── site.ts
-│   ├── hooks/
-│   │   ├── useOnlineStatus.ts
-│   │   ├── usePageMeta.ts
-│   │   └── usePWAInstall.ts
-│   ├── lib/
-│   │   └── firebase.ts
-│   ├── pages/
-│   │   ├── AdminPage.tsx         # Panel admin (dimuat dengan React.lazy)
-│   │   ├── OrderPage.tsx         # Form pemesanan & validasi username/promo
-│   │   ├── OrderStatusPage.tsx   # Status pesanan & tombol konfirmasi WhatsApp
-│   │   └── StorefrontPage.tsx    # Katalog, kalkulator custom, dan FAQ
-│   ├── types/
-│   │   └── store.ts
-│   ├── utils/
-│   │   ├── format.ts
-│   │   └── operationalHours.ts
-│   ├── App.tsx
-│   ├── index.css
-│   └── main.tsx
-├── tests/
-│   └── paymentAndSchedule.test.ts
-├── .env.example
-├── .gitignore
-├── firebase-blueprint.json
-├── firebase.json
-├── firestore.indexes.json
-├── firestore.rules
-├── index.html
-├── package-lock.json
-├── package.json
-├── README.md
-├── server.ts
-├── tsconfig.json
-├── vercel.json
-└── vite.config.ts
-```
+Jam proses pesanan setiap hari: **07.00–23.00 WIB**. Pesanan di luar jam tersebut diproses mulai pukul 07.00 WIB.
 
 ## Menjalankan Lokal
 
-Prasyarat: Node.js 20+ dan `npm`.
+Prasyarat: **Node.js `>=24.12.0`** dan `npm`.
 
 ```bash
 npm ci
 cp .env.example .env.local
-# Isi variabel VITE_FIREBASE_* jika tidak memakai firebase-applet-config.json
+# Isi seluruh variabel lingkungan dengan konfigurasi project Anda sendiri
 npm run dev
 ```
 
 Server berjalan di `http://localhost:3000`.
 
-### Skrip yang Tersedia
+### Skrip
 
 ```bash
 npm run dev    # Jalankan server dev (Express + Vite)
@@ -124,43 +56,39 @@ npm run build  # Build produksi ke dist/
 
 ## Environment Variables
 
-Salin `.env.example` dan isi variabel berikut saat deploy di luar AI Studio (mis. Vercel):
+Salin `.env.example` dan atur variabel berikut sesuai environment Anda. Jangan pernah menyimpan nilai secret, API key privat, atau kredensial ke dalam repositori.
 
 | Variabel | Wajib | Keterangan |
 | --- | --- | --- |
-| `VITE_SITE_URL` | Opsional | Default `https://armetstoreeee.my.id` (tanpa slash akhir) |
-| `VITE_FIREBASE_API_KEY` | Ya (eksternal) | Web API Key project Firebase |
-| `VITE_FIREBASE_AUTH_DOMAIN` | Opsional | Default `armetstoreeee.my.id` (di lokal gunakan `server-ba906.firebaseapp.com` bila tidak mem-proxy `/__/auth/*`) |
-| `VITE_FIREBASE_PROJECT_ID` | Ya (eksternal) | Project ID Firebase (`server-ba906`) |
-| `VITE_FIREBASE_STORAGE_BUCKET` | Ya (eksternal) | Storage bucket Firebase |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Ya (eksternal) | Messaging Sender ID |
-| `VITE_FIREBASE_APP_ID` | Ya (eksternal) | Web App ID Firebase |
-| `VITE_FIREBASE_DATABASE_ID` | Ya (eksternal) | Database ID Firestore (`ai-studio-dd011683-6703-4df6-8b27-3c8a1fff44bd`) |
-| `VITE_FIREBASE_VAPID_KEY` | Opsional | Web Push VAPID key untuk FCM |
+| `VITE_SITE_URL` | Opsional | URL domain produksi (tanpa slash akhir) |
+| `VITE_FIREBASE_API_KEY` | Ya (deploy eksternal) | Web API Key Firebase |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Opsional | Auth domain Firebase |
+| `VITE_FIREBASE_PROJECT_ID` | Ya (deploy eksternal) | Project ID Firebase Anda |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Ya (deploy eksternal) | Storage bucket Firebase Anda |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Ya (deploy eksternal) | Messaging Sender ID |
+| `VITE_FIREBASE_APP_ID` | Ya (deploy eksternal) | Web App ID Firebase |
+| `VITE_FIREBASE_DATABASE_ID` | Ya (deploy eksternal) | Database ID Firestore Anda |
+| `VITE_FIREBASE_VAPID_KEY` | Opsional | Public VAPID key untuk Web Push |
+| `VAPID_PUBLIC_KEY` | Opsional | Public VAPID key (server) |
+| `VAPID_PRIVATE_KEY` | Opsional | Private VAPID key (server, rahasia) |
+| `VAPID_SUBJECT` | Opsional | Kontak `mailto:` untuk Web Push |
+| `FIREBASE_WEB_API_KEY` | Opsional | Web API key untuk verifikasi token di server |
+| `ADMIN_BOOTSTRAP_EMAILS` | Opsional | Daftar email bootstrap admin dipisah koma (kosongkan bila dikelola lewat database) |
 
 ## Deploy
 
-### Deploy Firestore Rules & Indexes
-
-Pastikan Firebase CLI sudah login (`npx firebase-tools login`) dan mengarah ke project `server-ba906`. Konfigurasi database non-default sudah tertulis di `firebase.json`.
+1. Pastikan seluruh environment variable produksi sudah dikonfigurasi di dashboard hosting (misalnya Vercel → Environment Variables).
+2. Pastikan domain produksi terdaftar di daftar *Authorized domains* pada Firebase Authentication.
+3. Deploy aturan dan indeks Firestore menggunakan Firebase CLI dengan project Anda sendiri:
 
 ```bash
-npx firebase-tools deploy --only firestore:rules --project server-ba906
-# Jika ada perubahan index:
-npx firebase-tools deploy --only firestore:indexes --project server-ba906
+npx firebase-tools deploy --only firestore:rules --project <PROJECT_ID>
+npx firebase-tools deploy --only firestore:indexes --project <PROJECT_ID>
 ```
-
-### Deploy Produksi (Vercel & Domain)
-
-1. Tambahkan domain **`armetstoreeee.my.id`** (utama) dan **`www.armetstoreeee.my.id`** (redirect permanen ke domain utama lewat `vercel.json`) di **Vercel → Settings → Domains**.
-2. Konfigurasi DNS sesuai instruksi Vercel (A record `@` dan CNAME `www`).
-3. Tambahkan variabel `VITE_*` di **Vercel → Settings → Environment Variables**, lalu **redeploy**.
-4. Pastikan **`armetstoreeee.my.id`** dan **`www.armetstoreeee.my.id`** terdaftar di **Firebase Console → Authentication → Settings → Authorized domains** agar login Google di `/admin` berjalan.
-5. `vercel.json` mem-proxy `/__/auth/:path*` dan `/__/firebase/init.json` ke `server-ba906.firebaseapp.com`, serta mengirim header `X-Robots-Tag: noindex, nofollow` pada `/admin`, `/pesanan`, dan `/order`.
-6. Di Google Search Console, verifikasi properti `https://armetstoreeee.my.id/` lalu kirim sitemap `https://armetstoreeee.my.id/sitemap.xml`.
 
 ## Keamanan
 
-- Harga dan kode promo divalidasi di sisi server melalui `firestore.rules`.
-- Nomor WhatsApp lengkap pembeli disimpan terpisah di koleksi `orderPrivate` dan hanya admin yang dapat membacanya.
-- Tidak ada secret yang disimpan di dalam repo.
+- Jangan pernah commit file `.env`, `.env.local`, private key, token, atau kredensial layanan ke repositori.
+- Validasi harga, promo, dan hak akses dilakukan di sisi server melalui aturan keamanan database dan endpoint backend.
+- Data kontak pembeli dipisahkan dari tampilan publik dan dibatasi hanya untuk admin.
+- Admin tidak pernah meminta password akun Roblox pelanggan.
