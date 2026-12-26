@@ -84,6 +84,7 @@ import {
   buildOperatingHoursLabel,
   normalizeOperatingHour,
 } from '../utils/operationalHours';
+import { computePublicUntilDate } from '../utils/orderExpiry';
 import {
   FLASH_SALE_MAX_PERCENT,
   FLASH_SALE_MIN_PERCENT,
@@ -818,6 +819,7 @@ export function AdminPage() {
       const updatePayload: Record<string, unknown> = {
         status: editStatus,
         adminNote: editAdminNote.trim().slice(0, 300),
+        publicUntil: Timestamp.fromDate(computePublicUntilDate()),
         updatedAt: serverTimestamp(),
       };
       if (editingOrder.needsReview && resolveReview) {
@@ -1808,7 +1810,7 @@ export function AdminPage() {
                     className="bg-white border border-[#E8DFF5] rounded-xl p-5"
                   >
                     <p className="text-xs text-[#625874]">{kpi.label}</p>
-                    <p className={`font-mono text-2xl font-semibold mt-2 tabular-nums ${kpi.color}`}>
+                    <p className={`font-accent-mono text-2xl font-semibold mt-2 ${kpi.color}`}>
                       {kpi.val}
                     </p>
                   </div>
@@ -1850,16 +1852,16 @@ export function AdminPage() {
                       <tbody className="divide-y divide-[#E8DFF5]">
                         {orders.slice(0, 6).map((o) => (
                           <tr key={o.id} className="hover:bg-[#FAF9FC]">
-                            <td className="px-6 py-3 font-mono text-xs text-[#221B30]">
+                            <td className="px-6 py-3 font-accent-mono text-xs text-[#221B30]">
                               {o.orderId}
                             </td>
                             <td className="px-6 py-3 font-medium text-[#221B30]">
                               {o.robloxUsername}
                             </td>
-                            <td className="px-6 py-3 text-[#403652] tabular-nums">
+                            <td className="px-6 py-3 font-accent-mono text-[#403652]">
                               {o.robux} Robux
                             </td>
-                            <td className="px-6 py-3 text-right font-mono tabular-nums text-[#221B30]">
+                            <td className="px-6 py-3 text-right font-accent-mono text-[#221B30]">
                               {formatIDR(o.price)}
                             </td>
                             <td className="px-6 py-3">
@@ -1973,7 +1975,7 @@ export function AdminPage() {
                           const realPhone = privatePhones[o.id];
                           return (
                             <tr key={o.id} className="hover:bg-[#FAF9FC]">
-                              <td className="px-5 py-3 font-mono text-xs text-[#221B30]">
+                              <td className="px-5 py-3 font-accent-mono text-xs text-[#221B30]">
                                 <div>{o.orderId}</div>
                                 <div className="text-[11px] font-sans text-[#877D99]">
                                   {formatTimestamp(o.createdAt)}
@@ -1985,10 +1987,10 @@ export function AdminPage() {
                               <td className="px-5 py-3 font-mono text-xs text-[#403652]">
                                 {realPhone || o.maskedWhatsapp}
                               </td>
-                              <td className="px-5 py-3 text-[#403652] tabular-nums">
+                              <td className="px-5 py-3 font-accent-mono text-[#403652]">
                                 {o.robux} Robux
                               </td>
-                              <td className="px-5 py-3 text-right font-mono tabular-nums text-[#221B30]">
+                              <td className="px-5 py-3 text-right font-accent-mono text-[#221B30]">
                                 {formatIDR(o.price)}
                               </td>
                               <td className="px-5 py-3">
@@ -2225,7 +2227,7 @@ export function AdminPage() {
                     </div>
                   </div>
                   <span
-                    className={`inline-flex items-center self-start sm:self-center text-xs font-medium px-2.5 py-1 rounded-md shrink-0 ${
+                    className={`font-accent-mono inline-flex items-center self-start sm:self-center text-xs font-medium px-2.5 py-1 rounded-md shrink-0 ${
                       flashSaleActiveNow
                         ? 'bg-[#DCFCE7] text-[#166534]'
                         : flashSalePendingStart || flashSaleExpired
@@ -2534,8 +2536,8 @@ export function AdminPage() {
                       return (
                         <div key={p.id} className="p-5 flex items-center justify-between gap-4">
                           <div className="min-w-0">
-                            <p className="font-mono text-sm font-bold text-[#221B30]">{p.code}</p>
-                            <p className="text-xs text-[#625874] mt-0.5 tabular-nums">
+                            <p className="font-accent-mono text-sm font-bold text-[#221B30]">{p.code}</p>
+                            <p className="font-accent-mono text-xs text-[#625874] mt-0.5">
                               {p.discountType === 'percent'
                                 ? `Diskon ${p.discountValue}%${
                                     p.maxDiscount > 0 ? ` (maks. ${formatIDR(p.maxDiscount)})` : ''

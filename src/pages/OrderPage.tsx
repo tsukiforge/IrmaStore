@@ -5,13 +5,14 @@ import {
   ArrowLeft,
   BadgeCheck,
   Clock,
+  Globe,
   Loader2,
   MessageCircle,
   ShoppingBag,
   Tag,
   User as UserIcon,
 } from 'lucide-react';
-import { doc, getDoc, onSnapshot, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, serverTimestamp, Timestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   BRAND_NAME,
@@ -43,7 +44,9 @@ import {
 } from '../utils/promo';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { useFlashSaleNotifications } from '../hooks/useFlashSaleNotifications';
+import { useLanguage } from '../i18n/LanguageContext';
 import { SITE_URL } from '../config/site';
+import { computePublicUntilDate, saveOrderEntry } from '../utils/orderExpiry';
 
 interface RobloxProfile {
   exists: boolean;
@@ -62,6 +65,8 @@ const CUSTOM_MAX_ROBUX = 100000;
 const CUSTOM_PRESETS = [10, 50, 100, 250, 500, 1000, 2000];
 
 export function OrderPage() {
+  const { lang, toggleLang } = useLanguage();
+  const isEn = lang === 'en';
   const { productId: routeProductId } = useParams<{ productId?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -168,6 +173,7 @@ export function OrderPage() {
   useFlashSaleNotifications({
     flashSale,
     scope: 'client',
+    lang,
   });
 
   // Load Firestore product for /order/:productId
@@ -221,10 +227,12 @@ export function OrderPage() {
     ? parsedCustomRobux !== null
       ? {
           id: 'custom-robux',
-          name: `${parsedCustomRobux.toLocaleString('id-ID')} Robux (Custom)`,
+          name: `${parsedCustomRobux.toLocaleString(isEn ? 'en-US' : 'id-ID')} Robux (Custom)`,
           robux: parsedCustomRobux,
           price: parsedCustomRobux * ratePerRobux,
-          description: `Nominal custom via Username dengan tarif ${formatIDR(ratePerRobux)}/Robux.`,
+          description: isEn
+            ? `Custom amount via Username at ${formatIDR(ratePerRobux)}/Robux.`
+            : `Nominal custom via Username dengan tarif ${formatIDR(ratePerRobux)}/Robux.`,
           isActive: true,
           sortOrder: 0,
         }
@@ -234,9 +242,16 @@ export function OrderPage() {
   const packageTitleLabel = product
     ? product.name
     : parsedCustomRobux !== null
-      ? `${parsedCustomRobux.toLocaleString('id-ID')} Robux`
-      : 'Paket Robux';
-  usePageMeta({ title: `Pesan ${packageTitleLabel} — ArmettStore`, noindex: true });
+      ? `${parsedCustomRobux.toLocaleString(isEn ? 'en-US' : 'id-ID')} Robux`
+      : isEn
+        ? 'Robux Package'
+        : 'Paket Robux';
+  usePageMeta({
+    title: isEn
+      ? `Order ${packageTitleLabel} — ArmettStore`
+      : `Pesan ${packageTitleLabel} — ArmettStore`,
+    noindex: true,
+  });
 
   const storeName =
     !settings.storeName ||
@@ -268,11 +283,15 @@ export function OrderPage() {
       setManualPromo(null);
       setPromoError(
         tierInvalid
-          ? 'Kode promo tidak berlaku untuk paket yang dipilih.'
-          : `Minimal pembelian ${formatIDR(manualPromo.minOrder)} untuk kode ini.`
+          ? isEn
+            ? 'This promo code does not apply to the selected package.'
+            : 'Kode promo tidak berlaku untuk paket yang dipilih.'
+          : isEn
+            ? `Minimum purchase of ${formatIDR(manualPromo.minOrder)} required for this code.`
+            : `Minimal pembelian ${formatIDR(manualPromo.minOrder)} untuk kode ini.`
       );
     }
-  }, [product?.id, product?.robux, product?.price, manualPromo]);
+  }, [product?.id, product?.robux, product?.price, manualPromo, isEn]);
 
   const handleUsernameChange = (nextValue: string) => {
     lookupAbortRef.current?.abort();
@@ -288,7 +307,7 @@ export function OrderPage() {
 
   const fetchRobloxProfile = async (rawName: string): Promise<RobloxProfile | null> => {
     const clean = rawName.trim().replace(/^@/, '');
-    if (validateRobloxUsername(clean)) {
+    if (validateRobloxUsername(clean, lang)) {
       lookupAbortRef.current?.abort();
       setRobloxProfile(null);
       setLookupLoading(false);
@@ -345,8 +364,9 @@ export function OrderPage() {
         exists: false,
         queriedUsername: clean,
         errorType: 'UNAVAILABLE',
-        error:
-          'Server Roblox sedang gangguan / tidak dapat dihubungi. Centang konfirmasi di bawah jika kamu yakin username sudah benar.',
+        error: isEn
+          ? 'Roblox servers are temporarily unreachable. Check the confirmation box below if you are sure your username is correct.'
+          : 'Server Roblox sedang gangguan / tidak dapat dihubungi. Centang konfirmasi di bawah jika kamu yakin username sudah benar.',
       };
       setRobloxProfile(fallback);
       return fallback;
@@ -375,7 +395,7 @@ export function OrderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [username, product?.id]);
 
-  const scheduleNotice = getOperationalScheduleNotice(new Date(), { openHour, closeHour });
+  const scheduleNotice = getOperationalScheduleNotice(new Date(), { openHour, closeHour }, lang);
   const activeFlashForProduct = product
     ? getActiveFlashSaleForPackage(flashSale, product.robux, product.price, flashNowMs)
     : null;
@@ -386,6 +406,7 @@ export function OrderPage() {
         flashSale,
         manualPromo,
         nowMs: flashNowMs,
+        lang,
       })
     : {
         appliedPromo: null,
@@ -400,7 +421,9 @@ export function OrderPage() {
   const finalPrice = product ? Math.max(0, product.price - discountAmount) : 0;
   const appliedDiscountLabel = appliedPromo
     ? isFlashSalePromo(appliedPromo.code)
-      ? `Diskon Cepat ${appliedPromo.discountValue}%`
+      ? isEn
+        ? `Flash Sale ${appliedPromo.discountValue}%`
+        : `Diskon Cepat ${appliedPromo.discountValue}%`
       : appliedPromo.code
     : '';
 
@@ -416,15 +439,19 @@ export function OrderPage() {
       setManualPromo(null);
       setPromoError(
         activeFlashForProduct
-          ? `Diskon Cepat ${activeFlashForProduct.promo.discountValue}% sudah otomatis terpasang untuk paket ini.`
-          : 'Diskon Cepat sedang tidak aktif atau tidak berlaku untuk paket ini.'
+          ? isEn
+            ? `The ${activeFlashForProduct.promo.discountValue}% Flash Sale is already automatically applied to this package.`
+            : `Diskon Cepat ${activeFlashForProduct.promo.discountValue}% sudah otomatis terpasang untuk paket ini.`
+          : isEn
+            ? 'Flash Sale is currently inactive or does not apply to this package.'
+            : 'Diskon Cepat sedang tidak aktif atau tidak berlaku untuk paket ini.'
       );
       return;
     }
     const code = raw.toUpperCase();
     if (!/^[A-Z0-9_-]{3,24}$/.test(code)) {
       setManualPromo(null);
-      setPromoError('Format kode promo tidak valid.');
+      setPromoError(isEn ? 'Invalid promo code format.' : 'Format kode promo tidak valid.');
       return;
     }
 
@@ -434,13 +461,13 @@ export function OrderPage() {
       const snap = await getDoc(doc(db, 'promos', code));
       if (!snap.exists()) {
         setManualPromo(null);
-        setPromoError('Kode promo tidak ditemukan.');
+        setPromoError(isEn ? 'Promo code not found.' : 'Kode promo tidak ditemukan.');
         return;
       }
       const data = { id: snap.id, ...snap.data() } as PromoRecord;
       if (!data.isActive) {
         setManualPromo(null);
-        setPromoError('Kode promo sudah tidak aktif.');
+        setPromoError(isEn ? 'This promo code is no longer active.' : 'Kode promo sudah tidak aktif.');
         return;
       }
       const startMs = toMillis(data.startsAt);
@@ -448,12 +475,12 @@ export function OrderPage() {
       const nowMs = Date.now();
       if (startMs !== null && nowMs < startMs) {
         setManualPromo(null);
-        setPromoError('Kode promo belum mulai berlaku.');
+        setPromoError(isEn ? 'This promo code is not active yet.' : 'Kode promo belum mulai berlaku.');
         return;
       }
       if (endMs !== null && nowMs > endMs) {
         setManualPromo(null);
-        setPromoError('Kode promo sudah kedaluwarsa.');
+        setPromoError(isEn ? 'This promo code has expired.' : 'Kode promo sudah kedaluwarsa.');
         return;
       }
       if (
@@ -467,19 +494,27 @@ export function OrderPage() {
           .sort((a, b) => a - b)
           .map((r) => `${r}R`)
           .join(', ');
-        setPromoError(`Kode promo ini khusus untuk paket ${listLabel}.`);
+        setPromoError(
+          isEn
+            ? `This promo code only applies to packages: ${listLabel}.`
+            : `Kode promo ini khusus untuk paket ${listLabel}.`
+        );
         return;
       }
       if (product.price < data.minOrder) {
         setManualPromo(null);
-        setPromoError(`Minimal pembelian ${formatIDR(data.minOrder)} untuk kode ini.`);
+        setPromoError(
+          isEn
+            ? `Minimum purchase of ${formatIDR(data.minOrder)} required for this code.`
+            : `Minimal pembelian ${formatIDR(data.minOrder)} untuk kode ini.`
+        );
         return;
       }
       setManualPromo(data);
       setPromoError(null);
     } catch {
       setManualPromo(null);
-      setPromoError('Gagal memeriksa kode promo.');
+      setPromoError(isEn ? 'Failed to verify promo code.' : 'Gagal memeriksa kode promo.');
     } finally {
       setPromoLoading(false);
     }
@@ -511,24 +546,51 @@ export function OrderPage() {
       )}`
     : '#';
 
+  const getLocalizedLookupError = (profile: RobloxProfile | null, fallbackName: string): string => {
+    if (!profile) return '';
+    if (!isEn) {
+      return (
+        profile.error ||
+        `Username "${fallbackName}" tidak ditemukan di Roblox. Mohon periksa ejaan Username.`
+      );
+    }
+    const target = profile.queriedUsername || fallbackName;
+    switch (profile.errorType) {
+      case 'NOT_FOUND':
+        return `Username "${target}" was not found on Roblox. Please double-check the spelling.`;
+      case 'INVALID_FORMAT':
+        return 'Invalid Roblox username format. Use 3–20 letters, numbers, or underscores (_).';
+      case 'RATE_LIMITED':
+        return 'Too many checks in a short time. Please wait a moment, or check the confirmation box below if you are sure your username is correct.';
+      case 'UNAVAILABLE':
+        return 'Roblox servers are temporarily unreachable. Check the confirmation box below if you are sure your username is correct.';
+      default:
+        return `Unable to verify username "${target}" right now. Please try again shortly.`;
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!product) return;
 
     if (!storeIsOpen) {
-      setError('Toko sedang tutup sementara. Silakan coba lagi pada jam operasional.');
+      setError(
+        isEn
+          ? 'The store is temporarily closed. Please try again during operating hours.'
+          : 'Toko sedang tutup sementara. Silakan coba lagi pada jam operasional.'
+      );
       return;
     }
 
     const inputClean = username.trim().replace(/^@/, '');
-    const usernameError = validateRobloxUsername(inputClean);
+    const usernameError = validateRobloxUsername(inputClean, lang);
     if (usernameError) {
       setError(usernameError);
       return;
     }
 
     const cleanPhone = normalizeWhatsapp(whatsapp);
-    const phoneError = validateWhatsappInput(cleanPhone);
+    const phoneError = validateWhatsappInput(cleanPhone, lang);
     if (phoneError) {
       setError(phoneError);
       return;
@@ -551,23 +613,26 @@ export function OrderPage() {
       }
 
       if (!activeProfile) {
-        setError('Sedang memeriksa username Roblox. Tunggu sebentar lalu coba tekan Bayar lagi.');
+        setError(
+          isEn
+            ? 'Checking your Roblox username. Please wait a moment and try submitting again.'
+            : 'Sedang memeriksa username Roblox. Tunggu sebentar lalu coba tekan Bayar lagi.'
+        );
         setSubmitting(false);
         return;
       }
 
       if (!activeProfile.exists) {
         if (activeProfile.errorType === 'NOT_FOUND' || activeProfile.errorType === 'INVALID_FORMAT') {
-          setError(
-            activeProfile.error ||
-              `Username "${inputClean}" tidak ditemukan di Roblox. Mohon periksa ejaan Username.`
-          );
+          setError(getLocalizedLookupError(activeProfile, inputClean));
           setSubmitting(false);
           return;
         }
         if (!confirmUnverifiedUsername) {
           setError(
-            'Server Roblox sedang gangguan sehingga akun belum bisa dicek otomatis. Centang kotak konfirmasi username di atas jika kamu yakin sudah benar.'
+            isEn
+              ? 'Roblox servers are unavailable, so we could not verify your account automatically. Check the confirmation box above if you are sure the username is correct.'
+              : 'Server Roblox sedang gangguan sehingga akun belum bisa dicek otomatis. Centang kotak konfirmasi username di atas jika kamu yakin sudah benar.'
           );
           setSubmitting(false);
           return;
@@ -575,7 +640,7 @@ export function OrderPage() {
       }
 
       if (finalPrice < 1) {
-        setError('Total pembayaran tidak boleh Rp0.');
+        setError(isEn ? 'Order total cannot be Rp0.' : 'Total pembayaran tidak boleh Rp0.');
         setSubmitting(false);
         return;
       }
@@ -584,6 +649,7 @@ export function OrderPage() {
         activeProfile.exists && activeProfile.username ? activeProfile.username : inputClean;
       const orderId = generateOrderId();
       const nowTs = serverTimestamp();
+      const publicUntilDate = computePublicUntilDate();
 
       const orderDoc: Record<string, unknown> = {
         orderId,
@@ -596,6 +662,7 @@ export function OrderPage() {
         status: 'Pending',
         adminNote: '',
         paymentMethod: 'whatsapp',
+        publicUntil: Timestamp.fromDate(publicUntilDate),
         createdAt: nowTs,
         updatedAt: nowTs,
       };
@@ -615,23 +682,22 @@ export function OrderPage() {
 
       await batch.commit();
 
-      try {
-        localStorage.setItem('irmastore_last_order', orderId);
-      } catch {
-        // Ignore storage errors
-      }
+      saveOrderEntry(orderId, publicUntilDate.getTime());
 
       navigate(`/pesanan/${encodeURIComponent(orderId)}`, {
         replace: true,
         state: {
-          operationalNotice: scheduleNotice.message,
+          operationalNotice: getOperationalScheduleNotice(new Date(), { openHour, closeHour }, 'id')
+            .message,
         },
       });
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Gagal menyimpan pesanan. Periksa koneksi internet kamu dan coba lagi.'
+          : isEn
+            ? 'Failed to save your order. Please check your internet connection and try again.'
+            : 'Gagal menyimpan pesanan. Periksa koneksi internet kamu dan coba lagi.'
       );
     } finally {
       setSubmitting(false);
@@ -649,23 +715,34 @@ export function OrderPage() {
     <div className="min-h-screen bg-[#FAF9FC] text-[#221B30] flex flex-col">
       {/* Mobile-first sticky top bar */}
       <header className="sticky top-0 z-40 bg-[#FAF9FC]/95 backdrop-blur-md border-b border-[#E8DFF5]">
-        <div className="max-w-lg lg:max-w-[980px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+        <div className="max-w-lg lg:max-w-[980px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
           <Link
             to="/"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-[#403652] hover:text-[#221B30] py-1.5 pr-2 -ml-1 rounded-lg hover:bg-[#F3EFFA] transition-colors shrink-0"
           >
             <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>Kembali</span>
+            <span>{isEn ? 'Back' : 'Kembali'}</span>
           </Link>
           <p className="font-display text-sm sm:text-base font-bold text-[#221B30] truncate">
-            Form Pemesanan
+            {isEn ? 'Order Form' : 'Form Pemesanan'}
           </p>
-          <Link
-            to="/pesanan"
-            className="text-xs font-medium text-[#7C5CBF] hover:text-[#543991] whitespace-nowrap shrink-0 py-1.5 pl-1"
-          >
-            Cek Pesanan
-          </Link>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleLang}
+              aria-label={isEn ? 'Ganti bahasa ke Indonesia' : 'Switch language to English'}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#E8DFF5] bg-white text-[11px] font-semibold text-[#403652] hover:bg-[#F3EFFA] cursor-pointer"
+            >
+              <Globe className="w-3 h-3 text-[#7C5CBF]" />
+              <span>{isEn ? 'ID' : 'EN'}</span>
+            </button>
+            <Link
+              to="/pesanan"
+              className="text-xs font-medium text-[#7C5CBF] hover:text-[#543991] whitespace-nowrap shrink-0 py-1.5 pl-1"
+            >
+              {isEn ? 'Track Order' : 'Cek Pesanan'}
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -680,13 +757,17 @@ export function OrderPage() {
         ) : isCustomRoute && parsedCustomRobux === null ? (
           <div className="bg-white border border-[#E8DFF5] rounded-2xl p-5 sm:p-6 space-y-5">
             <div>
-              <p className="text-xs font-medium text-[#7C5CBF]">Pesanan Custom</p>
+              <p className="text-xs font-medium text-[#7C5CBF]">
+                {isEn ? 'Custom Order' : 'Pesanan Custom'}
+              </p>
               <h1 className="font-display text-xl font-bold text-[#221B30] mt-0.5">
-                Pilih Jumlah Robux
+                {isEn ? 'Choose Robux Amount' : 'Pilih Jumlah Robux'}
               </h1>
               <p className="text-xs text-[#625874] mt-1.5 leading-relaxed">
-                Masukkan jumlah antara {CUSTOM_MIN_ROBUX} sampai{' '}
-                {CUSTOM_MAX_ROBUX.toLocaleString('id-ID')} Robux. Tarif saat ini{' '}
+                {isEn ? 'Enter an amount between ' : 'Masukkan jumlah antara '}
+                {CUSTOM_MIN_ROBUX} {isEn ? 'and ' : 'sampai '}
+                {CUSTOM_MAX_ROBUX.toLocaleString(isEn ? 'en-US' : 'id-ID')} Robux.{' '}
+                {isEn ? 'Current rate ' : 'Tarif saat ini '}
                 <span className="font-mono font-semibold text-[#221B30]">
                   {formatIDR(ratePerRobux)}
                 </span>
@@ -719,14 +800,14 @@ export function OrderPage() {
                 required
                 value={customDraft}
                 onChange={(e) => setCustomDraft(e.target.value)}
-                placeholder="Contoh: 100"
+                placeholder={isEn ? 'Example: 100' : 'Contoh: 100'}
                 className="w-full px-4 py-3 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-base font-mono font-semibold text-[#221B30] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF] tabular-nums"
               />
               <button
                 type="submit"
                 className="w-full min-h-[44px] py-3 px-5 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] transition-colors cursor-pointer"
               >
-                Lanjutkan Pesanan Custom
+                {isEn ? 'Continue Custom Order' : 'Lanjutkan Pesanan Custom'}
               </button>
             </form>
           </div>
@@ -737,10 +818,12 @@ export function OrderPage() {
             </div>
             <div>
               <h1 className="font-display text-lg font-bold text-[#221B30]">
-                Paket tidak ditemukan
+                {isEn ? 'Package not found' : 'Paket tidak ditemukan'}
               </h1>
               <p className="text-xs sm:text-sm text-[#625874] mt-1 leading-relaxed">
-                Paket yang kamu pilih mungkin sudah tidak aktif atau tautan tidak valid.
+                {isEn
+                  ? 'The package you selected may no longer be active or the link is invalid.'
+                  : 'Paket yang kamu pilih mungkin sudah tidak aktif atau tautan tidak valid.'}
               </p>
             </div>
             <Link
@@ -748,7 +831,7 @@ export function OrderPage() {
               className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] py-3 px-5 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
-              Kembali ke Daftar Harga
+              {isEn ? 'Back to Price List' : 'Kembali ke Daftar Harga'}
             </Link>
           </div>
         ) : (
@@ -760,23 +843,29 @@ export function OrderPage() {
             <div className="lg:hidden bg-white border border-[#E8DFF5] rounded-2xl p-4 flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-[#7C5CBF]">
-                  {isCustomRoute ? 'Nominal Custom' : 'Paket Dipilih'}
+                  {isCustomRoute
+                    ? isEn
+                      ? 'Custom Amount'
+                      : 'Nominal Custom'
+                    : isEn
+                      ? 'Selected Package'
+                      : 'Paket Dipilih'}
                 </p>
-                <h1 className="font-display text-lg font-bold text-[#221B30] mt-0.5 tabular-nums break-words">
-                  {product.robux.toLocaleString('id-ID')} Robux
+                <h1 className="font-accent-mono text-lg font-bold text-[#221B30] mt-0.5 break-words">
+                  {product.robux.toLocaleString(isEn ? 'en-US' : 'id-ID')} Robux
                 </h1>
               </div>
               <div className="text-right shrink-0">
-                <p className="text-xs text-[#625874]">Harga</p>
+                <p className="text-xs text-[#625874]">{isEn ? 'Price' : 'Harga'}</p>
                 {discountAmount > 0 && (
-                  <p className="font-mono text-xs text-[#877D99] line-through tabular-nums">
+                  <p className="font-accent-mono text-xs text-[#6E6482] line-through">
                     {formatIDR(product.price)}
                   </p>
                 )}
-                <p className="font-mono text-lg font-bold text-[#7C5CBF] tabular-nums">
+                <p className="font-accent-mono text-lg font-bold text-[#7C5CBF]">
                   {formatIDR(finalPrice)}
                 </p>
-                <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
+                <p className="font-accent-mono text-[11px] text-[#6E6482]">
                   ≈ {formatMYR(finalPrice)} (MYR)
                 </p>
               </div>
@@ -788,8 +877,9 @@ export function OrderPage() {
                 <div className="flex items-start gap-2.5 rounded-xl bg-[#FEF3C7] p-3.5 text-xs text-[#92400E]">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
-                    Toko saat ini sedang tutup sementara. Pemesanan baru tidak dapat dikirim sampai
-                    toko dibuka kembali.
+                    {isEn
+                      ? 'The store is temporarily closed. New orders cannot be submitted until the store reopens.'
+                      : 'Toko saat ini sedang tutup sementara. Pemesanan baru tidak dapat dikirim sampai toko dibuka kembali.'}
                   </span>
                 </div>
               )}
@@ -799,7 +889,7 @@ export function OrderPage() {
                   htmlFor="roblox-username"
                   className="block text-sm font-medium text-[#221B30] mb-1.5"
                 >
-                  Username Roblox
+                  {isEn ? 'Roblox Username' : 'Username Roblox'}
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -808,10 +898,10 @@ export function OrderPage() {
                     required
                     value={username}
                     onChange={(e) => handleUsernameChange(e.target.value)}
-                    placeholder="Contoh: Roblox"
+                    placeholder={isEn ? 'Example: Roblox' : 'Contoh: Roblox'}
                     maxLength={20}
                     autoComplete="off"
-                    className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-base sm:text-sm text-[#221B30] placeholder:text-[#877D99] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
+                    className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-base sm:text-sm text-[#221B30] placeholder:text-[#6E6482] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
                   />
                   <button
                     type="button"
@@ -819,7 +909,7 @@ export function OrderPage() {
                     disabled={lookupLoading || username.trim().length < 3}
                     className="px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#E8DFF5] bg-white text-xs font-medium text-[#543991] hover:bg-[#F3EFFA] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {lookupLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Cek'}
+                    {lookupLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : isEn ? 'Check' : 'Cek'}
                   </button>
                 </div>
 
@@ -827,7 +917,11 @@ export function OrderPage() {
                 {lookupLoading && (
                   <div className="mt-2.5 flex items-center gap-2.5 rounded-xl bg-[#FAF9FC] border border-[#E8DFF5] px-3.5 py-2.5 text-xs text-[#625874]">
                     <Loader2 className="w-4 h-4 animate-spin text-[#7C5CBF] shrink-0" />
-                    <span>Membaca profil langsung dari server Roblox...</span>
+                    <span>
+                      {isEn
+                        ? 'Checking profile live from Roblox servers...'
+                        : 'Membaca profil langsung dari server Roblox...'}
+                    </span>
                   </div>
                 )}
 
@@ -840,7 +934,7 @@ export function OrderPage() {
                         {robloxProfile.avatarUrl && !avatarFailed ? (
                           <img
                             src={robloxProfile.avatarUrl}
-                            alt={`Avatar Roblox ${robloxProfile.username}`}
+                            alt={`Roblox avatar ${robloxProfile.username}`}
                             referrerPolicy="no-referrer"
                             onError={() => setAvatarFailed(true)}
                             className="w-full h-full object-cover"
@@ -857,7 +951,7 @@ export function OrderPage() {
                           {robloxProfile.hasVerifiedBadge && (
                             <BadgeCheck
                               className="w-4 h-4 text-[#7C5CBF] shrink-0"
-                              aria-label="Akun Roblox terverifikasi"
+                              aria-label={isEn ? 'Verified Roblox account' : 'Akun Roblox terverifikasi'}
                             />
                           )}
                         </div>
@@ -885,7 +979,9 @@ export function OrderPage() {
                           : 'bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]'
                       }`}
                     >
-                      <p className="leading-relaxed">{robloxProfile.error}</p>
+                      <p className="leading-relaxed">
+                        {getLocalizedLookupError(robloxProfile, cleanDirectUsername)}
+                      </p>
                       {(robloxProfile.errorType === 'UNAVAILABLE' ||
                         robloxProfile.errorType === 'RATE_LIMITED') && (
                         <label className="flex items-start gap-2 cursor-pointer font-medium">
@@ -896,8 +992,18 @@ export function OrderPage() {
                             className="mt-0.5 accent-[#7C5CBF]"
                           />
                           <span>
-                            Saya sudah memastikan username <strong>@{cleanDirectUsername}</strong>{' '}
-                            benar dan siap bertanggung jawab jika salah ketik.
+                            {isEn ? (
+                              <>
+                                I have double-checked that <strong>@{cleanDirectUsername}</strong>{' '}
+                                is correct and accept responsibility for any typo.
+                              </>
+                            ) : (
+                              <>
+                                Saya sudah memastikan username{' '}
+                                <strong>@{cleanDirectUsername}</strong> benar dan siap bertanggung
+                                jawab jika salah ketik.
+                              </>
+                            )}
                           </span>
                         </label>
                       )}
@@ -905,7 +1011,9 @@ export function OrderPage() {
                   )}
 
                 <p className="text-xs text-[#625874] mt-1.5">
-                  Pastikan memakai Username (@), bukan Display Name.
+                  {isEn
+                    ? 'Make sure to enter your Username (@), not your Display Name.'
+                    : 'Pastikan memakai Username (@), bukan Display Name.'}
                 </p>
               </div>
 
@@ -914,7 +1022,7 @@ export function OrderPage() {
                   htmlFor="customer-whatsapp"
                   className="block text-sm font-medium text-[#221B30] mb-1.5"
                 >
-                  Nomor WhatsApp
+                  {isEn ? 'WhatsApp Number' : 'Nomor WhatsApp'}
                 </label>
                 <input
                   id="customer-whatsapp"
@@ -922,12 +1030,14 @@ export function OrderPage() {
                   required
                   value={whatsapp}
                   onChange={(e) => setWhatsapp(e.target.value)}
-                  placeholder="Contoh: 081234567890"
+                  placeholder={isEn ? 'Example: +6281234567890' : 'Contoh: 081234567890'}
                   maxLength={20}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-base sm:text-sm text-[#221B30] placeholder:text-[#877D99] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-base sm:text-sm text-[#221B30] placeholder:text-[#6E6482] focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
                 />
                 <p className="text-xs text-[#625874] mt-1.5">
-                  Nomor kamu disimpan aman dan hanya dapat dilihat oleh admin {storeName}.
+                  {isEn
+                    ? `Your number is kept private and only visible to ${storeName} admins.`
+                    : `Nomor kamu disimpan aman dan hanya dapat dilihat oleh admin ${storeName}.`}
                 </p>
               </div>
 
@@ -936,20 +1046,20 @@ export function OrderPage() {
                   htmlFor="promo-code"
                   className="block text-sm font-medium text-[#221B30] mb-1.5"
                 >
-                  Kode Promo (opsional)
+                  {isEn ? 'Promo Code (optional)' : 'Kode Promo (opsional)'}
                 </label>
                 <div className="flex gap-2">
                   <div className="relative flex-1 min-w-0">
-                    <Tag className="w-4 h-4 text-[#877D99] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Tag className="w-4 h-4 text-[#6E6482] absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       id="promo-code"
                       type="text"
                       value={promoInput}
                       onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-                      placeholder="Contoh: ARMETT10"
+                      placeholder={isEn ? 'Example: ARMETT10' : 'Contoh: ARMETT10'}
                       maxLength={24}
                       autoComplete="off"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-base sm:text-sm font-mono uppercase text-[#221B30] placeholder:text-[#877D99] placeholder:normal-case placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-base sm:text-sm font-mono uppercase text-[#221B30] placeholder:text-[#6E6482] placeholder:normal-case placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
                     />
                   </div>
                   <button
@@ -958,22 +1068,25 @@ export function OrderPage() {
                     disabled={promoLoading}
                     className="px-4 py-2.5 min-h-[44px] rounded-xl border border-[#E8DFF5] bg-white text-xs font-medium text-[#543991] hover:bg-[#F3EFFA] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {promoLoading ? 'Cek...' : 'Pakai'}
+                    {promoLoading ? (isEn ? 'Check...' : 'Cek...') : isEn ? 'Apply' : 'Pakai'}
                   </button>
                 </div>
                 {activeFlashForProduct && (
                   <div className="mt-2 rounded-xl bg-[#DCFCE7] border border-[#BBF7D0] px-3 py-2 text-xs text-[#166534] space-y-0.5">
-                    <p className="font-semibold">
-                      Diskon Cepat {activeFlashForProduct.promo.discountValue}% aktif otomatis —
-                      hemat {formatIDR(activeFlashForProduct.discountAmount)}!
+                    <p className="font-accent-mono font-semibold">
+                      {isEn
+                        ? `${activeFlashForProduct.promo.discountValue}% Flash Sale applied automatically — save ${formatIDR(activeFlashForProduct.discountAmount)}!`
+                        : `Diskon Cepat ${activeFlashForProduct.promo.discountValue}% aktif otomatis — hemat ${formatIDR(activeFlashForProduct.discountAmount)}!`}
                     </p>
                     <p className="text-[11px] opacity-90">
                       {formatFlashSaleEndText(
                         activeFlashForProduct.promo.endsAt,
-                        new Date(flashNowMs)
+                        new Date(flashNowMs),
+                        lang
                       )}
-                      . Hanya 1 diskon per pesanan; jika kamu memasukkan kode yang lebih besar,
-                      kode tersebut yang dipakai.
+                      {isEn
+                        ? '. Only 1 discount per order; if you enter a bigger code, that code will be used instead.'
+                        : '. Hanya 1 diskon per pesanan; jika kamu memasukkan kode yang lebih besar, kode tersebut yang dipakai.'}
                     </p>
                   </div>
                 )}
@@ -982,12 +1095,17 @@ export function OrderPage() {
                     {bestPromo.notice}
                   </p>
                 )}
-                {appliedPromo && discountAmount > 0 && !bestPromo.notice && !isFlashSalePromo(appliedPromo.code) && (
-                  <p className="mt-1.5 text-xs text-[#166534]">
-                    Promo <span className="font-mono font-semibold">{appliedPromo.code}</span>{' '}
-                    aktif — hemat {formatIDR(discountAmount)} (≈ {formatMYR(discountAmount)}).
-                  </p>
-                )}
+                {appliedPromo &&
+                  discountAmount > 0 &&
+                  !bestPromo.notice &&
+                  !isFlashSalePromo(appliedPromo.code) && (
+                    <p className="mt-1.5 text-xs text-[#166534]">
+                      {isEn ? 'Promo ' : 'Promo '}
+                      <span className="font-mono font-semibold">{appliedPromo.code}</span>{' '}
+                      {isEn ? 'applied — save ' : 'aktif — hemat '}
+                      {formatIDR(discountAmount)} (≈ {formatMYR(discountAmount)}).
+                    </p>
+                  )}
                 {promoError && <p className="mt-1.5 text-xs text-[#991B1B]">{promoError}</p>}
               </div>
             </div>
@@ -998,23 +1116,29 @@ export function OrderPage() {
               <div className="hidden lg:flex items-start justify-between gap-3 pb-4 border-b border-[#E8DFF5]">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-[#7C5CBF]">
-                    {isCustomRoute ? 'Nominal Custom' : 'Paket Dipilih'}
+                    {isCustomRoute
+                      ? isEn
+                        ? 'Custom Amount'
+                        : 'Nominal Custom'
+                      : isEn
+                        ? 'Selected Package'
+                        : 'Paket Dipilih'}
                   </p>
-                  <p className="font-display text-xl font-bold text-[#221B30] mt-0.5 tabular-nums break-words">
-                    {product.robux.toLocaleString('id-ID')} Robux
+                  <p className="font-accent-mono text-xl font-bold text-[#221B30] mt-0.5 break-words">
+                    {product.robux.toLocaleString(isEn ? 'en-US' : 'id-ID')} Robux
                   </p>
                 </div>
                 <div className="text-right shrink-0">
-                  <p className="text-xs text-[#625874]">Harga</p>
+                  <p className="text-xs text-[#625874]">{isEn ? 'Price' : 'Harga'}</p>
                   {discountAmount > 0 && (
-                    <p className="font-mono text-xs text-[#877D99] line-through tabular-nums">
+                    <p className="font-accent-mono text-xs text-[#6E6482] line-through">
                       {formatIDR(product.price)}
                     </p>
                   )}
-                  <p className="font-mono text-xl font-bold text-[#7C5CBF] tabular-nums">
+                  <p className="font-accent-mono text-xl font-bold text-[#7C5CBF]">
                     {formatIDR(finalPrice)}
                   </p>
-                  <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
+                  <p className="font-accent-mono text-[11px] text-[#6E6482]">
                     ≈ {formatMYR(finalPrice)} (MYR)
                   </p>
                 </div>
@@ -1032,7 +1156,9 @@ export function OrderPage() {
                 <div className="space-y-0.5 min-w-0">
                   <p className="font-medium leading-relaxed">{scheduleNotice.message}</p>
                   <p className="text-[11px] opacity-80">
-                    Pesanan tetap diterima 24 jam · {scheduleNotice.wibTime}
+                    {isEn
+                      ? `Orders accepted 24/7 · ${scheduleNotice.wibTime}`
+                      : `Pesanan tetap diterima 24 jam · ${scheduleNotice.wibTime}`}
                   </p>
                 </div>
               </div>
@@ -1048,26 +1174,28 @@ export function OrderPage() {
                 {discountAmount > 0 && (
                   <>
                     <div className="flex items-center justify-between text-xs text-[#625874] gap-2">
-                      <span>Harga asli</span>
-                      <span className="font-mono line-through text-[#877D99] tabular-nums shrink-0">
+                      <span>{isEn ? 'Original price' : 'Harga asli'}</span>
+                      <span className="font-accent-mono line-through text-[#6E6482] shrink-0">
                         {formatIDR(product.price)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-xs text-[#625874] gap-2">
-                      <span className="truncate">Diskon ({appliedDiscountLabel})</span>
-                      <span className="font-mono text-[#166534] tabular-nums shrink-0">
+                      <span className="truncate">
+                        {isEn ? `Discount (${appliedDiscountLabel})` : `Diskon (${appliedDiscountLabel})`}
+                      </span>
+                      <span className="font-accent-mono text-[#166534] shrink-0">
                         -{formatIDR(discountAmount)}
                       </span>
                     </div>
                   </>
                 )}
                 <div className="flex items-center justify-between text-sm gap-2">
-                  <span className="text-[#625874]">Total bayar</span>
+                  <span className="text-[#625874]">{isEn ? 'Total due' : 'Total bayar'}</span>
                   <div className="text-right shrink-0">
-                    <span className="font-mono text-base font-bold text-[#221B30] tabular-nums block">
+                    <span className="font-accent-mono text-base font-bold text-[#221B30] block">
                       {formatIDR(finalPrice)}
                     </span>
-                    <span className="font-mono text-[11px] text-[#877D99] tabular-nums">
+                    <span className="font-accent-mono text-[11px] text-[#6E6482]">
                       ≈ {formatMYR(finalPrice)} (MYR)
                     </span>
                   </div>
@@ -1079,7 +1207,13 @@ export function OrderPage() {
                   className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
                   <ShoppingBag className="w-4 h-4 shrink-0" />
-                  {submitting ? 'Menyimpan pesanan...' : 'Buat Pesanan Sekarang'}
+                  {submitting
+                    ? isEn
+                      ? 'Saving order...'
+                      : 'Menyimpan pesanan...'
+                    : isEn
+                      ? 'Place Order Now'
+                      : 'Buat Pesanan Sekarang'}
                 </button>
 
                 <a
@@ -1089,7 +1223,7 @@ export function OrderPage() {
                   className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-[#E8DFF5] bg-white text-[#403652] text-sm font-medium hover:bg-[#F3EFFA] transition-colors"
                 >
                   <MessageCircle className="w-4 h-4 text-[#7C5CBF] shrink-0" />
-                  <span>Order Manual via WhatsApp</span>
+                  <span>{isEn ? 'Order Manually via WhatsApp' : 'Order Manual via WhatsApp'}</span>
                 </a>
               </div>
             </div>

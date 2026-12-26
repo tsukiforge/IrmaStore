@@ -33,6 +33,21 @@ import {
   FLASH_SALE_DOC_ID,
   PromoRecord,
 } from '../src/types/store.js';
+import {
+  computePublicUntilDate,
+  formatWibDateTime,
+  isOrderPubliclyExpired,
+  isValidPublicUntilMs,
+  LAST_ORDER_STORAGE_KEY,
+  pruneExpiredSavedOrders,
+  PUBLIC_ORDER_MAX_TTL_MS,
+  PUBLIC_ORDER_TTL_MS,
+  readSavedOrders,
+  removeOrderEntry,
+  SAVED_ORDERS_STORAGE_KEY,
+  saveOrderEntry,
+  StorageLike,
+} from '../src/utils/orderExpiry.js';
 
 test('admin status transition matrix allows manual fulfillment from Pending', () => {
   assert.equal(ALLOWED_ADMIN_ORDER_TRANSITIONS.Pending.includes('Paid'), true);
@@ -341,3 +356,150 @@ test('promoNotifications builds exact Indonesian lifecycle copy and warning timi
   assert.match(ended.message, /Terima kasih/);
   assert.match(ended.message, /WhatsApp/);
 });
+
+test('customer-facing helpers return accurate English copy when lang is en', () => {
+  const earlyWib = new Date('2026-12-23T20:00:00Z'); // 2026-12-24 03:00 WIB
+  const endToday = getTodayEndOfDayWib(earlyWib);
+  assert.equal(formatFlashSaleEndText(endToday, earlyWib, 'en'), 'Ends today at 23:59 WIB');
+
+  const nextDay = parseWibDateTimeInput('2026-12-25', '21:00');
+  assert.ok(nextDay);
+  assert.equal(formatFlashSaleEndText(nextDay, earlyWib, 'en'), 'Ends 25 Dec at 21:00 WIB');
+
+  const h2300En = getOperationalScheduleNotice(new Date('2026-12-20T16:00:00Z'), undefined, 'en');
+  assert.equal(
+    h2300En.message,
+    'Orders placed after 23.00 WIB will be delivered tomorrow starting at 07.00 WIB.'
+  );
+  const h0700En = getOperationalScheduleNotice(new Date('2026-12-21T00:00:00Z'), undefined, 'en');
+  assert.equal(h0700En.message, 'Orders are processed today.');
+
+  const flashSale: PromoRecord = {
+    id: FLASH_SALE_DOC_ID,
+    code: FLASH_SALE_DOC_ID,
+    autoApply: true,
+    discountType: 'percent',
+    discountValue: 15,
+    minOrder: 0,
+    maxDiscount: 0,
+    targetRobux: [],
+    startsAt: new Date('2026-12-23T00:00:00Z'),
+    endsAt: new Date('2026-12-23T16:59:59Z'),
+    isActive: true,
+  };
+  const smallerCode: PromoRecord = {
+    id: 'HEMAT10',
+    code: 'HEMAT10',
+    discountType: 'percent',
+    discountValue: 10,
+    minOrder: 0,
+    maxDiscount: 0,
+    isActive: true,
+  };
+  const bestEn = selectBestPromo({
+    subtotal: 15000,
+    robux: 100,
+    flashSale,
+    manualPromo: smallerCode,
+    nowMs: new Date('2026-12-23T10:00:00Z').getTime(),
+    lang: 'en',
+  });
+  assert.match(bestEn.notice || '', /Flash Sale/);
+  assert.match(bestEn.notice || '', /HEMAT10/);
+
+  const soonEn = buildFlashSaleNotification(
+    'ending_soon',
+    flashSale,
+    new Date('2026-12-23T16:30:00Z'),
+    'en'
+  );
+  assert.equal(soonEn.title, 'Flash Sale 15% Ending Soon');
+  assert.match(soonEn.message, /almost over/i);
+});
+
+function createMemoryStorage(): StorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k)! : null),
+    setItem: (k, v) => {
+      map.set(k, v);
+    },
+    removeItem: (k) => {
+      map.delete(k);
+    },
+  };
+}
+
+test('publicUntil computes now + 24h, validates 25h max window, and formats WIB time', () => {
+  const nowMs = Date.parse('2026-12-26T00:00:00Z');
+  const until = computePublicUntilDate(nowMs);
+  assert.equal(until.getTime(), nowMs + PUBLIC_ORDER_TTL_MS);
+
+  assert.equal(isValidPublicUntilMs(until.getTime(), nowMs), true);
+  assert.equal(isValidPublicUntilMs(nowMs, nowMs), false);
+  assert.equal(isValidPublicUntilMs(nowMs - 1000, nowMs), false);
+  assert.equal(isValidPublicUntilMs(nowMs + PUBLIC_ORDER_MAX_TTL_MS, nowMs), true);
+  assert.equal(isValidPublicUntilMs(nowMs + PUBLIC_ORDER_MAX_TTL_MS + 1, nowMs), false);
+
+  // Missing publicUntil (legacy order) is treated as publicly expired
+  assert.equal(isOrderPubliclyExpired(undefined, nowMs), true);
+  assert.equal(isOrderPubliclyExpired(null, nowMs), true);
+  assert.equal(isOrderPubliclyExpired(until, nowMs), false);
+  assert.equal(isOrderPubliclyExpired(until, until.getTime()), true);
+  assert.equal(isOrderPubliclyExpired({ toMillis: () => until.getTime() }, nowMs), false);
+  assert.equal(
+    isOrderPubliclyExpired({ seconds: Math.floor(until.getTime() / 1000), nanoseconds: 0 }, nowMs),
+    false
+  );
+
+  // 2026-12-26T00:00:00Z is 26 Des 2026, 07.00 WIB
+  const wibLabel = formatWibDateTime(nowMs, 'id');
+  assert.match(wibLabel, /26/);
+  assert.match(wibLabel, /07[:.]00 WIB$/);
+});
+
+test('saved orders localStorage prunes expired entries, deduplicates, and cleans legacy key', () => {
+  const nowMs = Date.parse('2026-12-26T12:00:00Z');
+  const storage = createMemoryStorage();
+
+  // Orphaned legacy key without timestamp is cleaned automatically
+  storage.setItem(LAST_ORDER_STORAGE_KEY, 'ARM-OLD-LEGACY');
+  assert.deepEqual(readSavedOrders(storage, nowMs), []);
+  assert.equal(storage.getItem(LAST_ORDER_STORAGE_KEY), null);
+
+  // Save one valid order and one soon-to-expire order
+  const shortUntil = nowMs + 1000;
+  const longUntil = nowMs + PUBLIC_ORDER_TTL_MS;
+  saveOrderEntry('arm-261226-short', shortUntil, storage, nowMs);
+  saveOrderEntry('arm-261226-long', longUntil, storage, nowMs);
+  // Duplicate with extended expiry keeps latest
+  saveOrderEntry('ARM-261226-LONG', longUntil + 5000, storage, nowMs);
+
+  const beforeExpiry = readSavedOrders(storage, nowMs);
+  assert.equal(beforeExpiry.length, 2);
+  assert.equal(beforeExpiry[0].orderId, 'ARM-261226-LONG');
+  assert.equal(storage.getItem(LAST_ORDER_STORAGE_KEY), 'ARM-261226-LONG');
+
+  // After short order expires, readSavedOrders auto-prunes and persists cleaned list
+  const afterShortExpiry = readSavedOrders(storage, shortUntil + 10);
+  assert.equal(afterShortExpiry.length, 1);
+  assert.equal(afterShortExpiry[0].orderId, 'ARM-261226-LONG');
+  const rawStored = JSON.parse(storage.getItem(SAVED_ORDERS_STORAGE_KEY) || '[]');
+  assert.equal(rawStored.length, 1);
+
+  // removeOrderEntry removes target and clears both keys when empty
+  assert.deepEqual(removeOrderEntry('arm-261226-long', storage, nowMs), []);
+  assert.equal(storage.getItem(SAVED_ORDERS_STORAGE_KEY), null);
+  assert.equal(storage.getItem(LAST_ORDER_STORAGE_KEY), null);
+
+  // Pure pruning drops malformed items
+  assert.deepEqual(
+    pruneExpiredSavedOrders(
+      [null, { orderId: '', publicUntilMs: longUntil }, { orderId: 'ARM-VALID-1', publicUntilMs: longUntil }],
+      nowMs
+    ),
+    [{ orderId: 'ARM-VALID-1', publicUntilMs: longUntil }]
+  );
+});
+
+

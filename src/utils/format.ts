@@ -181,39 +181,52 @@ Salam hangat,
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
 }
 
-export function validateRobloxUsername(username: string): string | null {
+export function validateRobloxUsername(username: string, lang: 'id' | 'en' = 'id'): string | null {
   const trimmed = username.trim();
   if (trimmed.length < VALIDATION_LIMITS.robloxUsernameMin) {
-    return `Username Roblox minimal ${VALIDATION_LIMITS.robloxUsernameMin} karakter.`;
+    return lang === 'en'
+      ? `Roblox username must be at least ${VALIDATION_LIMITS.robloxUsernameMin} characters.`
+      : `Username Roblox minimal ${VALIDATION_LIMITS.robloxUsernameMin} karakter.`;
   }
   if (trimmed.length > VALIDATION_LIMITS.robloxUsernameMax) {
-    return `Username Roblox maksimal ${VALIDATION_LIMITS.robloxUsernameMax} karakter.`;
+    return lang === 'en'
+      ? `Roblox username must be at most ${VALIDATION_LIMITS.robloxUsernameMax} characters.`
+      : `Username Roblox maksimal ${VALIDATION_LIMITS.robloxUsernameMax} karakter.`;
   }
   if (!VALIDATION_LIMITS.robloxUsernamePattern.test(trimmed)) {
-    return 'Username Roblox hanya boleh berisi huruf, angka, dan underscore (_).';
+    return lang === 'en'
+      ? 'Roblox username may only contain letters, numbers, and underscores (_).'
+      : 'Username Roblox hanya boleh berisi huruf, angka, dan underscore (_).';
   }
   return null;
 }
 
-export function validateWhatsappInput(phone: string): string | null {
+export function validateWhatsappInput(phone: string, lang: 'id' | 'en' = 'id'): string | null {
   const normalized = normalizeWhatsapp(phone);
   if (normalized.length < VALIDATION_LIMITS.whatsappMin) {
-    return `Nomor WhatsApp minimal ${VALIDATION_LIMITS.whatsappMin} digit.`;
+    return lang === 'en'
+      ? `WhatsApp number must be at least ${VALIDATION_LIMITS.whatsappMin} digits.`
+      : `Nomor WhatsApp minimal ${VALIDATION_LIMITS.whatsappMin} digit.`;
   }
   if (normalized.length > VALIDATION_LIMITS.whatsappMax) {
-    return `Nomor WhatsApp maksimal ${VALIDATION_LIMITS.whatsappMax} digit.`;
+    return lang === 'en'
+      ? `WhatsApp number must be at most ${VALIDATION_LIMITS.whatsappMax} digits.`
+      : `Nomor WhatsApp maksimal ${VALIDATION_LIMITS.whatsappMax} digit.`;
   }
   if (!VALIDATION_LIMITS.whatsappPattern.test(normalized)) {
-    return 'Nomor WhatsApp hanya boleh berisi angka atau tanda +.';
+    return lang === 'en'
+      ? 'WhatsApp number may only contain digits or a + sign.'
+      : 'Nomor WhatsApp hanya boleh berisi angka atau tanda +.';
   }
   return null;
 }
 
-export function formatTimestamp(value: unknown): string {
-  if (!value) return 'Baru saja';
+export function formatTimestamp(value: unknown, lang: 'id' | 'en' = 'id'): string {
+  const fallback = lang === 'en' ? 'Just now' : 'Baru saja';
+  if (!value) return fallback;
   if (typeof value === 'object' && value !== null && 'toDate' in value && typeof (value as { toDate: () => Date }).toDate === 'function') {
     const d = (value as { toDate: () => Date }).toDate();
-    return d.toLocaleString('id-ID', {
+    return d.toLocaleString(lang === 'en' ? 'en-US' : 'id-ID', {
       day: '2-digit',
       month: 'short',
       year: 'numeric',
@@ -221,10 +234,26 @@ export function formatTimestamp(value: unknown): string {
       minute: '2-digit',
     });
   }
-  return 'Baru saja';
+  return fallback;
 }
 
-export function getStatusLabel(status: string): string {
+export function getStatusLabel(status: string, lang: 'id' | 'en' = 'id'): string {
+  if (lang === 'en') {
+    switch (status) {
+      case 'Pending':
+        return 'Awaiting Payment';
+      case 'Paid':
+        return 'Paid';
+      case 'Processing':
+        return 'Processing';
+      case 'Completed':
+        return 'Completed';
+      case 'Cancelled':
+        return 'Cancelled';
+      default:
+        return status;
+    }
+  }
   switch (status) {
     case 'Pending':
       return 'Menunggu Pembayaran';

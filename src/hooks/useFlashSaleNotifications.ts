@@ -19,6 +19,7 @@ interface UseFlashSaleNotificationsOptions {
   enabled?: boolean;
   onEvent?: (payload: PromoNotificationPayload, cycleId: string) => void;
   showLocalNotification?: boolean;
+  lang?: 'id' | 'en';
 }
 
 /**
@@ -33,6 +34,7 @@ export function useFlashSaleNotifications({
   enabled = true,
   onEvent,
   showLocalNotification = true,
+  lang = 'id',
 }: UseFlashSaleNotificationsOptions): void {
   const onEventRef = useRef(onEvent);
   const sawActiveCycleRef = useRef<string | null>(null);
@@ -60,7 +62,7 @@ export function useFlashSaleNotifications({
 
       if (phase === 'ending_soon' && !hasFlashNotifBeenSent(scope, cycleId, 'ending_soon')) {
         markFlashNotifSent(scope, cycleId, 'ending_soon');
-        const payload = buildFlashSaleNotification('ending_soon', flashSale, new Date(nowMs));
+        const payload = buildFlashSaleNotification('ending_soon', flashSale, new Date(nowMs), lang);
         if (showLocalNotification) {
           void showBrowserNotification(payload.title, payload.message, {
             url: payload.url,
@@ -77,7 +79,7 @@ export function useFlashSaleNotifications({
 
       if (shouldNotifyEnded && !hasFlashNotifBeenSent(scope, cycleId, 'ended')) {
         markFlashNotifSent(scope, cycleId, 'ended');
-        const payload = buildFlashSaleNotification('ended', flashSale, new Date(nowMs));
+        const payload = buildFlashSaleNotification('ended', flashSale, new Date(nowMs), lang);
         if (showLocalNotification) {
           void showBrowserNotification(payload.title, payload.message, {
             url: payload.url,
@@ -116,6 +118,7 @@ export function useFlashSaleNotifications({
     enabled,
     scope,
     showLocalNotification,
+    lang,
     flashSale?.isActive,
     flashSale?.autoApply,
     flashSale?.discountValue,

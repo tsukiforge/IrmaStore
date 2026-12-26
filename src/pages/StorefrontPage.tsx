@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, ExternalLink, Instagram, MessageCircle, ShieldCheck, X } from 'lucide-react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -15,13 +15,13 @@ import {
   auth,
   checkIsUserAdmin,
   db,
-  googleProvider,
   requestNotificationPermission,
   showBrowserNotification,
   supportsBrowserNotifications,
 } from '../lib/firebase';
 import {
   AnnouncementRecord,
+  BRAND_NAME,
   DEFAULT_PRICE_PER_ROBUX,
   DEFAULT_STORE_SETTINGS,
   FLASH_SALE_DOC_ID,
@@ -37,15 +37,18 @@ import {
   getNextFlashSaleBoundaryMs,
 } from '../utils/promo';
 import { Navbar } from '../components/Navbar';
-import { PWAInstallButton } from '../components/PWAInstallButton';
 import { INSTAGRAM_URL } from '../config/site';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { useFlashSaleNotifications } from '../hooks/useFlashSaleNotifications';
+import { useLanguage } from '../i18n/LanguageContext';
+import { buildOperatingHoursLabel } from '../utils/operationalHours';
 import { subscribeCurrentDeviceToWebPush } from '../utils/webPushClient';
+import { readSavedOrders } from '../utils/orderExpiry';
 
-const HERO_IMAGE = '/src/assets/images/hero_armettstore.png';
-const COMMUNITY_IMAGE = '/src/assets/images/community_banner_1797229170825.jpg';
-const PACK_IMAGE = '/src/assets/images/robux_showcase_lavender_1797231015733.jpg';
+const HERO_IMAGE = '/images/hero_armettstore.webp';
+const HERO_IMAGE_640 = '/images/hero_armettstore_640.webp';
+const COMMUNITY_IMAGE = '/images/community_banner.webp';
+const PACK_IMAGE = '/images/robux_showcase_lavender.webp';
 
 const SEEN_STORAGE_KEY = 'irmastore_seen_announcements';
 
@@ -63,7 +66,13 @@ function readSeenIds(): string[] {
 }
 
 export function StorefrontPage() {
-  usePageMeta({ title: 'ArmettStore — Beli Robux via Username & QRIS' });
+  const { lang } = useLanguage();
+  const isEn = lang === 'en';
+  usePageMeta({
+    title: isEn
+      ? 'ArmettStore — Buy Robux via Username & QRIS'
+      : 'ArmettStore — Beli Robux via Username & QRIS',
+  });
   const [products, setProducts] = useState<Product[]>([]);
   const [productsLoading, setProductsLoading] = useState(true);
   const [priceFilter, setPriceFilter] = useState<PriceFilter>('all');
@@ -86,10 +95,7 @@ export function StorefrontPage() {
   const [packImgFailed, setPackImgFailed] = useState(false);
 
   const [liveToast, setLiveToast] = useState<AnnouncementRecord | null>(null);
-  const [authUser, setAuthUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const annInitialLoadedRef = useRef(false);
   const recentNotifRef = useRef<Map<string, number>>(new Map());
   const [flashSale, setFlashSale] = useState<PromoRecord | null>(null);
@@ -109,7 +115,6 @@ export function StorefrontPage() {
 
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
-      setAuthUser(currentUser);
       if (!currentUser) {
         setIsAdmin(false);
         return;
@@ -121,9 +126,9 @@ export function StorefrontPage() {
   }, []);
 
   useEffect(() => {
-    const savedOrder = localStorage.getItem('irmastore_last_order');
-    if (savedOrder) {
-      setLastOrderId(savedOrder);
+    const saved = readSavedOrders();
+    if (saved.length > 0) {
+      setLastOrderId(saved[0].orderId);
     }
 
     const unsubSettings = onSnapshot(
@@ -276,6 +281,7 @@ export function StorefrontPage() {
   useFlashSaleNotifications({
     flashSale,
     scope: 'client',
+    lang,
     onEvent: (payload) => {
       recentNotifRef.current.set(`${payload.title}|${payload.message}`, Date.now());
       setLiveToast({
@@ -293,33 +299,13 @@ export function StorefrontPage() {
     if (res === 'granted') {
       void subscribeCurrentDeviceToWebPush();
       await showBrowserNotification(
-        'Notifikasi ArmettStore Aktif',
-        'Kamu akan menerima info promo & Diskon Cepat langsung di perangkatmu.',
+        isEn ? 'ArmettStore Notifications Enabled' : 'Notifikasi ArmettStore Aktif',
+        isEn
+          ? 'You will receive promo & Flash Sale alerts directly on your device.'
+          : 'Kamu akan menerima info promo & Diskon Cepat langsung di perangkatmu.',
         { url: '/', playSound: true }
       );
     }
-  };
-
-  const handleLogin = async () => {
-    setAuthLoading(true);
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const adminOk = await checkIsUserAdmin(cred.user);
-      setIsAdmin(adminOk);
-      if (adminOk) {
-        setStatusNotice('Berhasil masuk sebagai Admin. Tombol Panel Admin kini aktif.');
-        setTimeout(() => setStatusNotice(null), 4000);
-      }
-    } catch {
-      // Ignore popup cancellation cleanly
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    await signOut(auth);
-    setIsAdmin(false);
   };
 
   // Merge live Firestore products with complete 10R-2000R catalog computed from live ratePerRobux
@@ -346,7 +332,9 @@ export function StorefrontPage() {
           name: `${robux} Robux`,
           robux,
           price: robux * ratePerRobux,
-          description: `Harga otomatis ${formatIDR(ratePerRobux)}/Robux via Username.`,
+          description: isEn
+            ? `Auto-calculated at ${formatIDR(ratePerRobux)}/Robux via Username.`
+            : `Harga otomatis ${formatIDR(ratePerRobux)}/Robux via Username.`,
           isActive: true,
           sortOrder: idx + 1,
         });
@@ -354,7 +342,7 @@ export function StorefrontPage() {
     });
 
     return [...merged, ...extras].sort((a, b) => a.robux - b.robux);
-  }, [products, ratePerRobux]);
+  }, [products, ratePerRobux, isEn]);
 
   const filteredProducts = useMemo(() => {
     return catalogProducts.filter((p) => {
@@ -368,10 +356,12 @@ export function StorefrontPage() {
   }, [catalogProducts, priceFilter]);
 
   const handleOpenTracker = () => {
-    const savedOrder = lastOrderId || localStorage.getItem('irmastore_last_order') || '';
+    const saved = readSavedOrders();
+    const savedOrder = saved.length > 0 ? saved[0].orderId : '';
     if (savedOrder) {
       navigate(`/pesanan/${encodeURIComponent(savedOrder)}`);
     } else {
+      setLastOrderId('');
       navigate('/pesanan');
     }
   };
@@ -387,8 +377,16 @@ export function StorefrontPage() {
     .filter(Boolean);
 
   const bannerText = !settings.isOpen
-    ? 'Toko sedang tutup sementara. Pesanan baru akan dibuka kembali pada jam operasional.'
+    ? isEn
+      ? 'The store is temporarily closed. New orders will reopen during operating hours.'
+      : 'Toko sedang tutup sementara. Pesanan baru akan dibuka kembali pada jam operasional.'
     : settings.storeAnnouncement.trim();
+
+  const operatingHoursDisplay =
+    isEn &&
+    (!settings.operatingHours || settings.operatingHours.toLowerCase().includes('setiap hari'))
+      ? buildOperatingHoursLabel(settings.openHour, settings.closeHour, 'en')
+      : settings.operatingHours;
 
   return (
     <div className="min-h-screen bg-[#FAF9FC] text-[#221B30] flex flex-col overflow-x-clip">
@@ -400,7 +398,7 @@ export function StorefrontPage() {
             <button
               type="button"
               onClick={() => setBannerDismissed(true)}
-              aria-label="Tutup pengumuman"
+              aria-label={isEn ? 'Dismiss announcement' : 'Tutup pengumuman'}
               className="text-[#625874] hover:text-[#221B30] shrink-0 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -416,11 +414,7 @@ export function StorefrontPage() {
         notifPermission={notifPerm}
         onEnableNotifications={handleEnableNotifications}
         onMarkAllRead={handleMarkAllRead}
-        isLoggedIn={Boolean(authUser)}
         isAdmin={isAdmin}
-        authLoading={authLoading}
-        onLogin={() => void handleLogin()}
-        onLogout={() => void handleLogout()}
       />
 
       <main className="flex-1">
@@ -432,17 +426,22 @@ export function StorefrontPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
             <div className="lg:col-span-6 flex flex-col justify-center">
               <p className="text-sm font-medium text-[#7C5CBF] mb-4">
-                Top-up Robux via Username · {settings.isOpen ? 'Toko Buka' : 'Toko Tutup'}
+                {isEn
+                  ? `Robux Top-up via Username · ${settings.isOpen ? 'Store Open' : 'Store Closed'}`
+                  : `Top-up Robux via Username · ${settings.isOpen ? 'Toko Buka' : 'Toko Tutup'}`}
               </p>
               <h1
-                className="font-display font-bold text-[#221B30] tracking-tight leading-[1.12] text-balance"
-                style={{ fontSize: 'clamp(2.25rem, 4.2vw, 3.5rem)' }}
+                className="hero-title-mono text-[#221B30] leading-[1.12] text-balance"
+                style={{ fontSize: 'clamp(2.1rem, 4vw, 3.25rem)' }}
               >
-                ArmettStore — Beli Robux Murah via Username
+                {isEn
+                  ? 'ArmettStore — Buy Cheap Robux via Username'
+                  : 'ArmettStore — Beli Robux Murah via Username'}
               </h1>
               <p className="mt-5 text-base sm:text-lg text-[#625874] leading-relaxed max-w-xl">
-                Top up Robux murah via username dengan cek profil Roblox langsung dari server resmi.
-                Pilih paket Robux, pesan lewat website agar tercatat otomatis, atau chat admin di WhatsApp.
+                {isEn
+                  ? 'Top up affordable Robux via username with live Roblox profile checks straight from official servers. Pick a Robux package, order through the site for automatic tracking, or chat with our admin on WhatsApp.'
+                  : 'Top up Robux murah via username dengan cek profil Roblox langsung dari server resmi. Pilih paket Robux, pesan lewat website agar tercatat otomatis, atau chat admin di WhatsApp.'}
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -450,25 +449,34 @@ export function StorefrontPage() {
                   href="#harga"
                   className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] transition-colors whitespace-nowrap shrink-0"
                 >
-                  Pilih Paket Robux
+                  {isEn ? 'Browse Robux Packages' : 'Pilih Paket Robux'}
                   <ArrowRight className="w-4 h-4" />
                 </a>
                 <a
                   href="#custom"
                   className="inline-flex items-center justify-center px-4 py-3 text-sm font-medium text-[#403652] hover:text-[#7C5CBF] transition-colors whitespace-nowrap shrink-0"
                 >
-                  Hitung Custom Robux
+                  {isEn ? 'Calculate Custom Robux' : 'Hitung Custom Robux'}
                 </a>
               </div>
             </div>
 
             <div className="lg:col-span-6">
-              <div className="h-full min-h-[280px] sm:min-h-[360px] rounded-2xl overflow-hidden bg-[#F3EFFA] border border-[#E8DFF5]">
+              <div className="h-full min-h-[220px] sm:min-h-[340px] aspect-[16/9] lg:aspect-auto rounded-2xl overflow-hidden bg-[#F3EFFA] border border-[#E8DFF5]">
                 {!heroImgFailed ? (
                   <img
                     src={HERO_IMAGE}
-                    alt="Ilustrasi kotak hadiah, tas belanja, dan koin Robux ArmettStore bernuansa lavender"
-                    referrerPolicy="no-referrer"
+                    srcSet={`${HERO_IMAGE_640} 640w, ${HERO_IMAGE} 1000w`}
+                    sizes="(max-width: 1024px) 100vw, 560px"
+                    width={1000}
+                    height={563}
+                    fetchPriority="high"
+                    decoding="async"
+                    alt={
+                      isEn
+                        ? 'Lavender-themed illustration of gift boxes, shopping bags, and Robux coins by ArmettStore'
+                        : 'Ilustrasi kotak hadiah, tas belanja, dan koin Robux ArmettStore bernuansa lavender'
+                    }
                     onError={() => setHeroImgFailed(true)}
                     className="w-full h-full object-cover object-[72%_center]"
                   />
@@ -487,17 +495,22 @@ export function StorefrontPage() {
         <section id="custom" className="max-w-[1200px] mx-auto px-5 sm:px-8 pb-14">
           <div className="bg-white border border-[#E8DFF5] rounded-2xl p-4 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
             <div className="lg:col-span-6 space-y-3 min-w-0">
-              <p className="text-sm font-medium text-[#7C5CBF]">Kalkulator Custom Robux</p>
+              <p className="text-sm font-medium text-[#7C5CBF]">
+                {isEn ? 'Custom Robux Calculator' : 'Kalkulator Custom Robux'}
+              </p>
               <h2 className="font-display text-2xl font-bold text-[#221B30] tracking-tight">
-                Mau beli jumlah bebas? Hitung otomatis di sini.
+                {isEn
+                  ? 'Need a custom amount? Calculate it automatically here.'
+                  : 'Mau beli jumlah bebas? Hitung otomatis di sini.'}
               </h2>
               <p className="text-sm text-[#625874] leading-relaxed">
-                Tarif saat ini{' '}
+                {isEn ? 'Current rate ' : 'Tarif saat ini '}
                 <span className="font-mono font-semibold text-[#221B30] tabular-nums">
                   {formatIDR(ratePerRobux)}
                 </span>{' '}
-                per 1 Robux (contoh: 10R = {formatIDR(10 * ratePerRobux)}, 100R ={' '}
-                {formatIDR(100 * ratePerRobux)}, 1000R = {formatIDR(1000 * ratePerRobux)}).
+                {isEn ? 'per 1 Robux (example: 10R = ' : 'per 1 Robux (contoh: 10R = '}
+                {formatIDR(10 * ratePerRobux)}, 100R = {formatIDR(100 * ratePerRobux)}, 1000R ={' '}
+                {formatIDR(1000 * ratePerRobux)}).
               </p>
 
               <div className="flex flex-wrap gap-2 pt-1">
@@ -524,7 +537,7 @@ export function StorefrontPage() {
                   htmlFor="custom-robux-input"
                   className="block text-xs font-medium text-[#403652] mb-1.5"
                 >
-                  Jumlah Robux (minimal 10R)
+                  {isEn ? 'Robux Amount (minimum 10R)' : 'Jumlah Robux (minimal 10R)'}
                 </label>
                 <input
                   id="custom-robux-input"
@@ -540,30 +553,38 @@ export function StorefrontPage() {
 
               <div className="flex flex-wrap items-baseline justify-between gap-2 pt-2 border-t border-[#E8DFF5]">
                 <div className="space-y-0.5">
-                  <span className="text-sm text-[#625874] block">Estimasi Total</span>
+                  <span className="text-sm text-[#625874] block">
+                    {isEn ? 'Estimated Total' : 'Estimasi Total'}
+                  </span>
                   {customFlashSale && (
-                    <span className="inline-flex items-center text-[11px] font-semibold text-[#166534] bg-[#DCFCE7] px-2 py-0.5 rounded-md">
-                      Diskon {customFlashSale.promo.discountValue}%
+                    <span className="font-accent-mono inline-flex items-center text-[11px] font-semibold text-[#166534] bg-[#DCFCE7] px-2 py-0.5 rounded-md">
+                      {isEn
+                        ? `${customFlashSale.promo.discountValue}% Off`
+                        : `Diskon ${customFlashSale.promo.discountValue}%`}
                     </span>
                   )}
                 </div>
                 <div className="text-right min-w-0">
                   {customFlashSale && (
-                    <span className="font-mono text-xs text-[#877D99] line-through tabular-nums block">
+                    <span className="font-accent-mono text-xs text-[#6E6482] line-through block">
                       {isMalaysiaView ? formatMYR(customPrice) : formatIDR(customPrice)}
                     </span>
                   )}
-                  <span className="font-mono text-xl sm:text-2xl font-bold text-[#7C5CBF] tabular-nums block">
+                  <span className="font-accent-mono text-xl sm:text-2xl font-bold text-[#7C5CBF] block">
                     {isMalaysiaView ? formatMYR(customDisplayPrice) : formatIDR(customDisplayPrice)}
                   </span>
-                  <span className="text-[11px] font-mono text-[#877D99] tabular-nums block">
+                  <span className="text-[11px] font-accent-mono text-[#6E6482] block">
                     {isMalaysiaView
                       ? `≈ ${formatIDR(customDisplayPrice)} (IDR)`
                       : `≈ ${formatMYR(customDisplayPrice)} (MYR)`}
                   </span>
                   {customFlashSale && (
-                    <span className="text-[11px] text-[#625874] block mt-0.5">
-                      {formatFlashSaleEndText(customFlashSale.promo.endsAt, new Date(flashNowMs))}
+                    <span className="font-accent-mono text-[11px] text-[#625874] block mt-0.5">
+                      {formatFlashSaleEndText(
+                        customFlashSale.promo.endsAt,
+                        new Date(flashNowMs),
+                        lang
+                      )}
                     </span>
                   )}
                 </div>
@@ -575,7 +596,9 @@ export function StorefrontPage() {
                 onClick={handleOrderCustomRobux}
                 className="w-full py-3 px-5 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] disabled:opacity-50 transition-colors cursor-pointer"
               >
-                Pesan Custom {customRobuxAmount.toLocaleString('id-ID')} Robux
+                {isEn
+                  ? `Order Custom ${customRobuxAmount.toLocaleString('en-US')} Robux`
+                  : `Pesan Custom ${customRobuxAmount.toLocaleString('id-ID')} Robux`}
               </button>
             </div>
           </div>
@@ -585,9 +608,11 @@ export function StorefrontPage() {
         <section id="harga" className="max-w-[1200px] mx-auto px-5 sm:px-8 py-10 sm:py-16">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
             <div>
-              <p className="text-sm font-medium text-[#7C5CBF] mb-2">Daftar Harga</p>
+              <p className="text-sm font-medium text-[#7C5CBF] mb-2">
+                {isEn ? 'Price List' : 'Daftar Harga'}
+              </p>
               <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#221B30] tracking-tight">
-                Pricelist Robux via Username
+                {isEn ? 'Robux Price List via Username' : 'Pricelist Robux via Username'}
               </h2>
             </div>
 
@@ -595,7 +620,7 @@ export function StorefrontPage() {
               <div className="flex items-center gap-1 p-1 bg-[#F3EFFA] rounded-lg overflow-x-auto max-w-full">
                 {(
                   [
-                    { id: 'all', label: 'Semua' },
+                    { id: 'all', label: isEn ? 'All' : 'Semua' },
                     { id: 'small', label: '10–100R' },
                     { id: 'mid', label: '150–500R' },
                     { id: 'large', label: '550–1000R' },
@@ -622,9 +647,19 @@ export function StorefrontPage() {
 
           {isMalaysiaView && (
             <div className="mb-6 rounded-xl bg-[#F3EFFA] border border-[#E8DFF5] px-4 py-3 text-xs text-[#403652]">
-              <strong className="text-[#221B30]">Kategori Malaysia (MYR):</strong> Harga ditampilkan
-              dalam Ringgit Malaysia sebagai estimasi referensi (pembayaran tetap mengikuti nominal
-              IDR yang tertera).
+              {isEn ? (
+                <>
+                  <strong className="text-[#221B30]">Malaysia (MYR) Category:</strong> Prices are
+                  shown in Malaysian Ringgit as a reference estimate (checkout still settles using
+                  the exact IDR amount listed).
+                </>
+              ) : (
+                <>
+                  <strong className="text-[#221B30]">Kategori Malaysia (MYR):</strong> Harga
+                  ditampilkan dalam Ringgit Malaysia sebagai estimasi referensi (pembayaran tetap
+                  mengikuti nominal IDR yang tertera).
+                </>
+              )}
             </div>
           )}
 
@@ -657,44 +692,53 @@ export function StorefrontPage() {
                         <img
                           src={PACK_IMAGE}
                           alt={product.name}
-                          referrerPolicy="no-referrer"
+                          width={560}
+                          height={313}
+                          loading="lazy"
+                          decoding="async"
                           onError={() => setPackImgFailed(true)}
                           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#F3EFFA] to-[#E8DFF5]">
-                          <span className="font-display text-base font-bold text-[#543991] tabular-nums">
+                          <span className="font-accent-mono text-base font-bold text-[#543991]">
                             {product.robux}R
                           </span>
                         </div>
                       )}
                       {packFlash && (
-                        <span className="absolute top-2 left-2 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#166534]">
-                          Diskon {packFlash.promo.discountValue}%
+                        <span className="font-accent-mono absolute top-2 left-2 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#166534]">
+                          {isEn
+                            ? `${packFlash.promo.discountValue}% Off`
+                            : `Diskon ${packFlash.promo.discountValue}%`}
                         </span>
                       )}
                     </div>
 
                     <div className="p-3.5 sm:p-4 flex flex-col flex-1 min-w-0">
-                      <h3 className="font-display text-base sm:text-lg font-bold text-[#221B30] tabular-nums">
+                      <h3 className="font-accent-mono text-base sm:text-lg font-bold text-[#221B30]">
                         {product.robux}R
                       </h3>
                       {packFlash && (
-                        <p className="font-mono text-xs text-[#877D99] line-through tabular-nums mt-0.5">
+                        <p className="font-accent-mono text-xs text-[#6E6482] line-through mt-0.5">
                           {isMalaysiaView ? formatMYR(product.price) : formatIDR(product.price)}
                         </p>
                       )}
-                      <p className="font-mono text-sm font-semibold text-[#7C5CBF] mt-0.5 tabular-nums">
+                      <p className="font-accent-mono text-sm font-semibold text-[#7C5CBF] mt-0.5">
                         {isMalaysiaView ? formatMYR(displayPrice) : formatIDR(displayPrice)}
                       </p>
-                      <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
+                      <p className="font-accent-mono text-[11px] text-[#6E6482]">
                         {isMalaysiaView
                           ? `(${formatIDR(displayPrice)})`
                           : `≈ ${formatMYR(displayPrice)}`}
                       </p>
                       {packFlash && (
-                        <p className="text-[11px] text-[#625874] mt-1 leading-snug">
-                          {formatFlashSaleEndText(packFlash.promo.endsAt, new Date(flashNowMs))}
+                        <p className="font-accent-mono text-[11px] text-[#625874] mt-1 leading-snug">
+                          {formatFlashSaleEndText(
+                            packFlash.promo.endsAt,
+                            new Date(flashNowMs),
+                            lang
+                          )}
                         </p>
                       )}
                       <Link
@@ -706,7 +750,7 @@ export function StorefrontPage() {
                         className="mt-auto pt-4 w-full"
                       >
                         <span className="block w-full text-center py-2 px-3 rounded-lg bg-[#F3EFFA] text-[#543991] text-xs font-semibold hover:bg-[#7C5CBF] hover:text-white transition-colors">
-                          Pesan
+                          {isEn ? 'Order' : 'Pesan'}
                         </span>
                       </Link>
                     </div>
@@ -721,35 +765,63 @@ export function StorefrontPage() {
         <section id="cara-order" className="bg-white border-y border-[#E8DFF5]">
           <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-16 sm:py-20">
             <div className="max-w-xl mb-12">
-              <p className="text-sm font-medium text-[#7C5CBF] mb-2">Cara Pemesanan</p>
+              <p className="text-sm font-medium text-[#7C5CBF] mb-2">
+                {isEn ? 'How to Order' : 'Cara Pemesanan'}
+              </p>
               <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#221B30] tracking-tight">
-                Empat langkah sederhana sampai Robux diterima.
+                {isEn
+                  ? 'Four simple steps until your Robux arrives.'
+                  : 'Empat langkah sederhana sampai Robux diterima.'}
               </h2>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-              {[
-                {
-                  num: '01',
-                  title: 'Pilih Paket / Custom',
-                  desc: 'Pilih dari pricelist 10R–2000R atau masukkan jumlah custom sesuai kebutuhan.',
-                },
-                {
-                  num: '02',
-                  title: 'Cek Profil Roblox',
-                  desc: 'Foto avatar dan Display Name muncul langsung dari server resmi Roblox.',
-                },
-                {
-                  num: '03',
-                  title: 'Kirim via WhatsApp',
-                  desc: 'Bebas order lewat form sistem atau langsung chat admin di WhatsApp.',
-                },
-                {
-                  num: '04',
-                  title: 'Pantau Status',
-                  desc: 'Cek perkembangan pesanan secara real-time lewat tombol Cek Pesanan.',
-                },
-              ].map((step) => (
+              {(isEn
+                ? [
+                    {
+                      num: '01',
+                      title: 'Choose Package / Custom',
+                      desc: 'Pick from the 10R–2000R price list or enter any custom amount you need.',
+                    },
+                    {
+                      num: '02',
+                      title: 'Verify Roblox Profile',
+                      desc: 'Your avatar and Display Name load directly from official Roblox servers.',
+                    },
+                    {
+                      num: '03',
+                      title: 'Confirm via WhatsApp',
+                      desc: 'Order through our website form or chat directly with admin on WhatsApp.',
+                    },
+                    {
+                      num: '04',
+                      title: 'Track Your Status',
+                      desc: 'Monitor your order progress in real time with the Track Order button.',
+                    },
+                  ]
+                : [
+                    {
+                      num: '01',
+                      title: 'Pilih Paket / Custom',
+                      desc: 'Pilih dari pricelist 10R–2000R atau masukkan jumlah custom sesuai kebutuhan.',
+                    },
+                    {
+                      num: '02',
+                      title: 'Cek Profil Roblox',
+                      desc: 'Foto avatar dan Display Name muncul langsung dari server resmi Roblox.',
+                    },
+                    {
+                      num: '03',
+                      title: 'Kirim via WhatsApp',
+                      desc: 'Bebas order lewat form sistem atau langsung chat admin di WhatsApp.',
+                    },
+                    {
+                      num: '04',
+                      title: 'Pantau Status',
+                      desc: 'Cek perkembangan pesanan secara real-time lewat tombol Cek Pesanan.',
+                    },
+                  ]
+              ).map((step) => (
                 <div key={step.num} className="pt-5 border-t border-[#E8DFF5]">
                   <p className="font-mono text-sm font-medium text-[#7C5CBF] mb-3">{step.num}</p>
                   <h3 className="font-display text-lg font-semibold text-[#221B30] mb-2">
@@ -771,11 +843,14 @@ export function StorefrontPage() {
                 Midman Fee
               </div>
               <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#221B30] tracking-tight">
-                Transaksi antar pemain lebih tenang dengan perantara.
+                {isEn
+                  ? 'Safer player-to-player trades with a trusted middleman.'
+                  : 'Transaksi antar pemain lebih tenang dengan perantara.'}
               </h2>
               <p className="mt-4 text-sm text-[#625874] leading-relaxed">
-                Biaya layanan Midman dikelola transparan oleh admin ArmettStore dan dapat disesuaikan
-                sewaktu-waktu melalui panel toko.
+                {isEn
+                  ? 'Midman service fees are managed transparently by ArmettStore admins and may be updated anytime via the store panel.'
+                  : 'Biaya layanan Midman dikelola transparan oleh admin ArmettStore dan dapat disesuaikan sewaktu-waktu melalui panel toko.'}
               </p>
             </div>
 
@@ -801,26 +876,37 @@ export function StorefrontPage() {
               {!communityImgFailed ? (
                 <img
                   src={COMMUNITY_IMAGE}
-                  alt="Komunitas ArmettStore dalam suasana meja gaming lavender"
-                  referrerPolicy="no-referrer"
+                  width={960}
+                  height={536}
+                  loading="lazy"
+                  decoding="async"
+                  alt={
+                    isEn
+                      ? 'ArmettStore community in a lavender gaming desk setup'
+                      : 'Komunitas ArmettStore dalam suasana meja gaming lavender'
+                  }
                   onError={() => setCommunityImgFailed(true)}
                   className="w-full h-full object-cover"
                 />
               ) : (
                 <div className="w-full h-full min-h-[240px] bg-gradient-to-br from-[#F3EFFA] to-[#E8DFF5] flex items-center justify-center">
                   <span className="font-display text-xl font-bold text-[#543991]">
-                    Komunitas WhatsApp
+                    {isEn ? 'WhatsApp Community' : 'Komunitas WhatsApp'}
                   </span>
                 </div>
               )}
             </div>
             <div className="lg:col-span-5 p-8 sm:p-10 flex flex-col justify-center">
-              <p className="text-sm font-medium text-[#7C5CBF] mb-2">Komunitas & Promo</p>
+              <p className="text-sm font-medium text-[#7C5CBF] mb-2">
+                {isEn ? 'Community & Promos' : 'Komunitas & Promo'}
+              </p>
               <h2 className="font-display text-2xl font-bold text-[#221B30] tracking-tight">
-                Gabung grup WhatsApp & follow Instagram kami
+                {isEn
+                  ? 'Join our WhatsApp group & follow us on Instagram'
+                  : 'Gabung grup WhatsApp & follow Instagram kami'}
               </h2>
               <p className="mt-3 text-sm text-[#625874] leading-relaxed">
-                Dapatkan info restock, update harga, dan kode promo terbaru di{' '}
+                {isEn ? 'Get restock news, price updates, and the latest promo codes at ' : 'Dapatkan info restock, update harga, dan kode promo terbaru di '}
                 <a
                   href={INSTAGRAM_URL}
                   target="_blank"
@@ -829,7 +915,9 @@ export function StorefrontPage() {
                 >
                   @armettstore
                 </a>{' '}
-                atau cek ikon lonceng notifikasi di website untuk info promo langsung dari admin.
+                {isEn
+                  ? 'or tap the notification bell on this website for direct promo alerts from admin.'
+                  : 'atau cek ikon lonceng notifikasi di website untuk info promo langsung dari admin.'}
               </p>
               <div className="mt-6 flex flex-wrap items-center gap-3">
                 <a
@@ -838,7 +926,7 @@ export function StorefrontPage() {
                   rel="noopener noreferrer"
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#7C5CBF] text-white text-sm font-medium hover:bg-[#6A4BAE] transition-colors whitespace-nowrap"
                 >
-                  Masuk Grup WhatsApp
+                  {isEn ? 'Join WhatsApp Group' : 'Masuk Grup WhatsApp'}
                   <ExternalLink className="w-4 h-4" />
                 </a>
                 <a
@@ -858,31 +946,53 @@ export function StorefrontPage() {
         {/* Visible FAQ Section (factual only, no JSON-LD Product/Review/rating) */}
         <section id="faq" className="max-w-[1200px] mx-auto px-5 sm:px-8 pb-16 sm:pb-20">
           <div className="max-w-xl mb-8">
-            <p className="text-sm font-medium text-[#7C5CBF] mb-2">Pertanyaan Umum</p>
+            <p className="text-sm font-medium text-[#7C5CBF] mb-2">
+              {isEn ? 'Frequently Asked Questions' : 'Pertanyaan Umum'}
+            </p>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#221B30] tracking-tight">
-              FAQ seputar order &amp; proses Robux
+              {isEn ? 'FAQ about ordering & Robux delivery' : 'FAQ seputar order & proses Robux'}
             </h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-            {[
-              {
-                q: 'Bagaimana cara order Robux di ArmettStore?',
-                a: 'Pilih paket 10R–2000R atau masukkan jumlah custom, isi username Roblox dan nomor WhatsApp pada halaman pemesanan. Pastikan profil akun Roblox yang muncul sudah benar sebelum mengirim pesanan.',
-              },
-              {
-                q: 'Bagaimana cara bayar dan konfirmasi?',
-                a: 'Setelah pesanan tercatat dan mendapat Order ID unik, lanjutkan pembayaran lewat QRIS sesuai arahan admin lalu kirim konfirmasi pesanan ke WhatsApp admin agar segera dicek dan diproses.',
-              },
-              {
-                q: 'Kapan jam proses pengiriman Robux?',
-                a: 'Pesanan diterima 24 jam. Pengiriman diproses setiap hari pukul 07.00–22.59 WIB. Pesanan pukul 23.00–23.59 WIB dikirim besok mulai jam 07.00 WIB, dan pukul 00.00–06.59 WIB diproses hari itu mulai jam 07.00 WIB.',
-              },
-              {
-                q: 'Apakah akun Roblox saya aman? Perlu password?',
-                a: 'Tidak pernah. ArmettStore hanya memerlukan username Roblox (@username), tanpa password, tanpa email, dan tanpa cookie akun. Pengiriman dilakukan manual oleh admin setelah pembayaran terverifikasi.',
-              },
-            ].map((item) => (
+            {(isEn
+              ? [
+                  {
+                    q: 'How do I order Robux at ArmettStore?',
+                    a: 'Pick a 10R–2000R package or enter a custom amount, then fill in your Roblox username and WhatsApp number on the order page. Make sure the Roblox profile shown matches your account before submitting.',
+                  },
+                  {
+                    q: 'How do I pay and confirm my order?',
+                    a: 'Once your order is recorded with a unique Order ID, pay via QRIS as instructed by the admin, then send your confirmation to our WhatsApp admin so it can be verified and processed.',
+                  },
+                  {
+                    q: 'When are Robux orders delivered?',
+                    a: 'Orders are accepted 24/7. Delivery is processed daily from 07:00 to 22:59 WIB. Orders placed between 23:00–23:59 WIB are delivered the next day starting at 07:00 WIB, and orders between 00:00–06:59 WIB are processed that same day starting at 07:00 WIB.',
+                  },
+                  {
+                    q: 'Is my Roblox account safe? Do you need my password?',
+                    a: 'Never. ArmettStore only asks for your Roblox username (@username) — never your password, email, or account cookies. Delivery is handled manually by our admin after payment is verified.',
+                  },
+                ]
+              : [
+                  {
+                    q: 'Bagaimana cara order Robux di ArmettStore?',
+                    a: 'Pilih paket 10R–2000R atau masukkan jumlah custom, isi username Roblox dan nomor WhatsApp pada halaman pemesanan. Pastikan profil akun Roblox yang muncul sudah benar sebelum mengirim pesanan.',
+                  },
+                  {
+                    q: 'Bagaimana cara bayar dan konfirmasi?',
+                    a: 'Setelah pesanan tercatat dan mendapat Order ID unik, lanjutkan pembayaran lewat QRIS sesuai arahan admin lalu kirim konfirmasi pesanan ke WhatsApp admin agar segera dicek dan diproses.',
+                  },
+                  {
+                    q: 'Kapan jam proses pengiriman Robux?',
+                    a: 'Pesanan diterima 24 jam. Pengiriman diproses setiap hari pukul 07.00–22.59 WIB. Pesanan pukul 23.00–23.59 WIB dikirim besok mulai jam 07.00 WIB, dan pukul 00.00–06.59 WIB diproses hari itu mulai jam 07.00 WIB.',
+                  },
+                  {
+                    q: 'Apakah akun Roblox saya aman? Perlu password?',
+                    a: 'Tidak pernah. ArmettStore hanya memerlukan username Roblox (@username), tanpa password, tanpa email, dan tanpa cookie akun. Pengiriman dilakukan manual oleh admin setelah pembayaran terverifikasi.',
+                  },
+                ]
+            ).map((item) => (
               <div
                 key={item.q}
                 className="bg-white border border-[#E8DFF5] rounded-2xl p-5 sm:p-6 space-y-2"
@@ -899,17 +1009,21 @@ export function StorefrontPage() {
           <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-14 sm:py-16">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-8">
               <div>
-                <p className="text-sm font-medium text-[#7C5CBF] mb-1">Kontak Admin</p>
+                <p className="text-sm font-medium text-[#7C5CBF] mb-1">
+                  {isEn ? 'Admin Contact' : 'Kontak Admin'}
+                </p>
                 <h2 className="font-display text-2xl font-bold text-[#221B30]">
-                  Ada pertanyaan sebelum memesan?
+                  {isEn
+                    ? 'Have a question before ordering?'
+                    : 'Ada pertanyaan sebelum memesan?'}
                 </h2>
                 <p className="text-sm text-[#625874] mt-2">
-                  Jam operasional: {settings.operatingHours} · WhatsApp{' '}
+                  {isEn ? 'Operating hours: ' : 'Jam operasional: '}
+                  {operatingHoursDisplay} · WhatsApp{' '}
                   <span className="font-mono text-[#221B30]">+{settings.whatsappNumber}</span>
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 shrink-0">
-                <PWAInstallButton label="Download Aplikasi" variant="subtle" />
                 <a
                   href={`https://wa.me/${formatWhatsappForUrl(settings.whatsappNumber)}`}
                   target="_blank"
@@ -917,7 +1031,7 @@ export function StorefrontPage() {
                   className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#7C5CBF] text-white text-sm font-semibold hover:bg-[#6A4BAE] transition-colors whitespace-nowrap shrink-0"
                 >
                   <MessageCircle className="w-4 h-4" />
-                  Chat Admin WhatsApp
+                  {isEn ? 'Chat Admin on WhatsApp' : 'Chat Admin WhatsApp'}
                 </a>
               </div>
             </div>
@@ -926,77 +1040,125 @@ export function StorefrontPage() {
       </main>
 
       <footer className="border-t border-[#E8DFF5] bg-[#FAF9FC]">
-        <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#625874]">
-          <p>
-            © {new Date().getFullYear()}{' '}
-            {!settings.storeName ||
-            settings.storeName === 'IrmaStore' ||
-            settings.storeName === 'ArmetStore'
-              ? 'ArmettStore'
-              : settings.storeName}
-            . Robux via Username · Support Indonesia (IDR) & Malaysia (MYR).
-          </p>
-          <div className="flex items-center gap-6">
-            <button
-              type="button"
-              onClick={handleOpenTracker}
-              className="hover:text-[#221B30] transition-colors cursor-pointer"
-            >
-              Cek Pesanan
-            </button>
-            <a
-              href={settings.whatsappGroupUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[#221B30] transition-colors"
-            >
-              Komunitas
-            </a>
-            <a
-              href={INSTAGRAM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[#221B30] transition-colors"
-            >
-              Instagram
-            </a>
-            {isAdmin ? (
-              <Link to="/admin" className="font-semibold text-[#7C5CBF] hover:underline">
-                Panel Admin
-              </Link>
-            ) : !authUser ? (
-              <button
-                type="button"
-                disabled={authLoading}
-                onClick={() => void handleLogin()}
-                className="hover:text-[#221B30] transition-colors cursor-pointer"
-              >
-                Masuk
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                className="hover:text-[#221B30] transition-colors cursor-pointer"
-              >
-                Keluar
-              </button>
-            )}
+        <div className="max-w-[1200px] mx-auto px-5 sm:px-8">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-10 py-12 text-sm text-[#625874]">
+            {/* Column 1: Brand */}
+            <div className="space-y-3 min-w-0">
+              <p className="font-display text-lg font-bold tracking-tight text-[#221B30]">
+                {BRAND_NAME}
+              </p>
+              <p className="text-xs leading-relaxed">
+                {isEn
+                  ? 'Buy Robux via username with QRIS payment and WhatsApp admin confirmation.'
+                  : 'Top up Robux via username dengan pembayaran QRIS dan konfirmasi admin melalui WhatsApp.'}
+              </p>
+              <p className="text-xs font-medium text-[#403652]">
+                {isEn
+                  ? 'Admins never ask for your password.'
+                  : 'Admin tidak pernah meminta password.'}
+              </p>
+            </div>
+
+            {/* Column 2: Menu */}
+            <div className="space-y-3 min-w-0">
+              <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#221B30]">
+                Menu
+              </h3>
+              <ul className="space-y-2 text-xs">
+                <li>
+                  <a href="#harga" className="hover:text-[#221B30] transition-colors">
+                    {isEn ? 'Prices' : 'Harga'}
+                  </a>
+                </li>
+                <li>
+                  <a href="#custom" className="hover:text-[#221B30] transition-colors">
+                    Custom
+                  </a>
+                </li>
+                <li>
+                  <a href="#cara-order" className="hover:text-[#221B30] transition-colors">
+                    {isEn ? 'How to Order' : 'Cara Order'}
+                  </a>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={handleOpenTracker}
+                    className="hover:text-[#221B30] transition-colors cursor-pointer"
+                  >
+                    {isEn ? 'Track Order' : 'Cek Pesanan'}
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            {/* Column 3: Help */}
+            <div className="space-y-3 min-w-0">
+              <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#221B30]">
+                {isEn ? 'Help' : 'Bantuan'}
+              </h3>
+              <ul className="space-y-2 text-xs">
+                <li>
+                  <a
+                    href={`https://wa.me/${formatWhatsappForUrl(settings.whatsappNumber)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-[#221B30] transition-colors"
+                  >
+                    {isEn ? 'Admin WhatsApp' : 'WhatsApp Admin'}
+                  </a>
+                </li>
+                <li className="text-[#625874] leading-relaxed">{operatingHoursDisplay}</li>
+                <li>
+                  <a href="#faq" className="hover:text-[#221B30] transition-colors">
+                    {isEn ? 'FAQ' : 'Pertanyaan Umum'}
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            {/* Column 4: Follow */}
+            <div className="space-y-3 min-w-0">
+              <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#221B30]">
+                {isEn ? 'Follow' : 'Ikuti'}
+              </h3>
+              <ul className="space-y-2 text-xs">
+                <li>
+                  <a
+                    href={INSTAGRAM_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-[#221B30] transition-colors"
+                  >
+                    Instagram
+                  </a>
+                </li>
+                {settings.whatsappGroupUrl?.trim() && (
+                  <li>
+                    <a
+                      href={settings.whatsappGroupUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:text-[#221B30] transition-colors"
+                    >
+                      {isEn ? 'Community' : 'Komunitas'}
+                    </a>
+                  </li>
+                )}
+              </ul>
+            </div>
+          </div>
+
+          <div className="border-t border-[#E8DFF5] py-5 text-xs text-[#625874] text-center sm:text-left">
+            <p>
+              © {new Date().getFullYear()} {BRAND_NAME}.{' '}
+              {isEn
+                ? 'Not affiliated with Roblox Corporation.'
+                : 'Tidak berafiliasi dengan Roblox Corporation.'}
+            </p>
           </div>
         </div>
       </footer>
-
-      {statusNotice && (
-        <div
-          role="status"
-          className="fixed bottom-5 left-5 z-50 bg-[#221B30] text-white text-xs sm:text-sm px-4 py-3 rounded-xl shadow-lg flex items-center gap-3"
-        >
-          <span>{statusNotice}</span>
-          <Link to="/admin" className="underline font-semibold text-[#D6C4F7] whitespace-nowrap">
-            Buka Admin
-          </Link>
-        </div>
-      )}
 
       {liveToast && (
         <div
@@ -1005,7 +1167,7 @@ export function StorefrontPage() {
         >
           <div className="flex-1 min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7C5CBF]">
-              Pengumuman Baru
+              {isEn ? 'New Announcement' : 'Pengumuman Baru'}
             </p>
             <p className="text-sm font-semibold text-[#221B30] mt-0.5 truncate">
               {liveToast.title}
@@ -1015,8 +1177,8 @@ export function StorefrontPage() {
           <button
             type="button"
             onClick={() => setLiveToast(null)}
-            aria-label="Tutup notifikasi"
-            className="text-[#877D99] hover:text-[#221B30] shrink-0 cursor-pointer"
+            aria-label={isEn ? 'Dismiss notification' : 'Tutup notifikasi'}
+            className="text-[#6E6482] hover:text-[#221B30] shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

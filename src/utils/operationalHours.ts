@@ -56,7 +56,8 @@ export function getWibTimeParts(date: Date = new Date()): WibTimeParts {
  */
 export function getOperationalScheduleNotice(
   date: Date = new Date(),
-  hours?: { openHour?: number; closeHour?: number }
+  hours?: { openHour?: number; closeHour?: number },
+  lang: 'id' | 'en' = 'id'
 ): OperationalScheduleNotice {
   const openHour = normalizeOperatingHour(hours?.openHour, DEFAULT_OPEN_HOUR_WIB);
   const closeHour = normalizeOperatingHour(hours?.closeHour, DEFAULT_CLOSE_HOUR_WIB);
@@ -66,12 +67,22 @@ export function getOperationalScheduleNotice(
   const cutoffHour = (closeHour + 1) % 24;
   const cutoffLabel = `${pad2(cutoffHour)}.00`;
 
+  const activeMessage = lang === 'en' ? 'Orders are processed today.' : 'Order diproses hari ini.';
+  const lateNightMessage =
+    lang === 'en'
+      ? `Orders placed after ${cutoffLabel} WIB will be delivered tomorrow starting at ${openLabel} WIB.`
+      : `Order masuk di atas jam ${cutoffLabel}, dikirim besok mulai jam ${openLabel} WIB.`;
+  const earlyMorningMessage =
+    lang === 'en'
+      ? `Orders will be processed today starting at ${openLabel} WIB.`
+      : `Order diproses hari ini mulai jam ${openLabel} WIB.`;
+
   // Normal daytime schedule (e.g. 07:00 - 22:59)
   if (openHour <= closeHour) {
     if (hour >= openHour && hour <= closeHour) {
       return {
         state: 'active',
-        message: 'Order diproses hari ini.',
+        message: activeMessage,
         wibTime: formattedTime,
         openHour,
         closeHour,
@@ -80,7 +91,7 @@ export function getOperationalScheduleNotice(
     if (hour > closeHour) {
       return {
         state: 'late_night',
-        message: `Order masuk di atas jam ${cutoffLabel}, dikirim besok mulai jam ${openLabel} WIB.`,
+        message: lateNightMessage,
         wibTime: formattedTime,
         openHour,
         closeHour,
@@ -88,7 +99,7 @@ export function getOperationalScheduleNotice(
     }
     return {
       state: 'early_morning',
-      message: `Order diproses hari ini mulai jam ${openLabel} WIB.`,
+      message: earlyMorningMessage,
       wibTime: formattedTime,
       openHour,
       closeHour,
@@ -99,7 +110,7 @@ export function getOperationalScheduleNotice(
   if (hour >= openHour || hour <= closeHour) {
     return {
       state: 'active',
-      message: 'Order diproses hari ini.',
+      message: activeMessage,
       wibTime: formattedTime,
       openHour,
       closeHour,
@@ -108,17 +119,23 @@ export function getOperationalScheduleNotice(
 
   return {
     state: 'early_morning',
-    message: `Order diproses hari ini mulai jam ${openLabel} WIB.`,
+    message: earlyMorningMessage,
     wibTime: formattedTime,
     openHour,
     closeHour,
   };
 }
 
-export function buildOperatingHoursLabel(openHour?: number, closeHour?: number): string {
+export function buildOperatingHoursLabel(
+  openHour?: number,
+  closeHour?: number,
+  lang: 'id' | 'en' = 'id'
+): string {
   const open = normalizeOperatingHour(openHour, DEFAULT_OPEN_HOUR_WIB);
   const close = normalizeOperatingHour(closeHour, DEFAULT_CLOSE_HOUR_WIB);
-  return `${pad2(open)}.00 – ${pad2(close)}.59 WIB setiap hari`;
+  return lang === 'en'
+    ? `${pad2(open)}.00 – ${pad2(close)}.59 WIB daily`
+    : `${pad2(open)}.00 – ${pad2(close)}.59 WIB setiap hari`;
 }
 
 export function buildFastTrackWaUrl(params: {

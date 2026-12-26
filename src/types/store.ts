@@ -62,6 +62,7 @@ export interface OrderRecord {
   needsReview?: boolean;
   reviewReason?: string;
   paidAt?: unknown;
+  publicUntil?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

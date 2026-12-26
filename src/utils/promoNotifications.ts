@@ -74,15 +74,17 @@ export function isRecentlyEndedFlashSale(
   return nowMs > endMs && nowMs - endMs <= ENDED_CATCHUP_WINDOW_MS;
 }
 
-export function buildFlashSaleScopeLabel(targetRobux?: number[]): string {
+export function buildFlashSaleScopeLabel(targetRobux?: number[], lang: 'id' | 'en' = 'id'): string {
   if (!Array.isArray(targetRobux) || targetRobux.length === 0) {
-    return 'semua paket';
+    return lang === 'en' ? 'all packages' : 'semua paket';
   }
   const sorted = Array.from(new Set(targetRobux)).sort((a, b) => a - b);
   if (sorted.length <= 4) {
-    return `paket ${sorted.map((r) => `${r}R`).join(', ')}`;
+    return lang === 'en'
+      ? `packages ${sorted.map((r) => `${r}R`).join(', ')}`
+      : `paket ${sorted.map((r) => `${r}R`).join(', ')}`;
   }
-  return `${sorted.length} paket pilihan`;
+  return lang === 'en' ? `${sorted.length} selected packages` : `${sorted.length} paket pilihan`;
 }
 
 export function buildFlashSaleNotification(
@@ -92,13 +94,56 @@ export function buildFlashSaleNotification(
     targetRobux?: number[];
     endsAt?: unknown;
   },
-  now: Date = new Date()
+  now: Date = new Date(),
+  lang: 'id' | 'en' = 'id'
 ): PromoNotificationPayload {
   const pct = Math.max(1, Math.min(90, Math.floor(Number(promo.discountValue) || 0)));
-  const scopeLabel = buildFlashSaleScopeLabel(promo.targetRobux);
-  const endText = formatFlashSaleEndText(promo.endsAt, now);
+  const scopeLabel = buildFlashSaleScopeLabel(promo.targetRobux, lang);
+  const endText = formatFlashSaleEndText(promo.endsAt, now, lang);
   const endSuffix = endText ? ` ${endText}.` : '';
   const cycleId = `${toMillis(promo.endsAt) ?? now.getTime()}-${pct}`;
+
+  if (lang === 'en') {
+    if (event === 'activated') {
+      return {
+        event,
+        title: `Flash Sale ${pct}% Off Is Live!`.slice(0, 100),
+        message:
+          `Enjoy an automatic ${pct}% discount on ${scopeLabel} with no promo code needed.${endSuffix} Order now before the sale ends or message our admin on WhatsApp.`.slice(
+            0,
+            400
+          ),
+        tag: `flash-sale-start-${cycleId}`,
+        url: '/#harga',
+      };
+    }
+
+    if (event === 'ending_soon') {
+      return {
+        event,
+        title: `Flash Sale ${pct}% Ending Soon`.slice(0, 100),
+        message:
+          `This discount is almost over. Check out now before prices return to normal, or chat with us on WhatsApp if you need help. (${scopeLabel}${endText ? ` · ${endText}` : ''})`.slice(
+            0,
+            400
+          ),
+        tag: `flash-sale-soon-${cycleId}`,
+        url: '/#harga',
+      };
+    }
+
+    return {
+      event: 'ended',
+      title: 'Flash Sale Has Ended',
+      message:
+        `Thank you for shopping at ${BRAND_NAME} during the sale! Watch out for our next promo, and feel free to message us on WhatsApp anytime to order or ask questions.`.slice(
+          0,
+          400
+        ),
+      tag: `flash-sale-end-${cycleId}`,
+      url: '/',
+    };
+  }
 
   if (event === 'activated') {
     const title = `Diskon Cepat ${pct}% Sedang Berlangsung!`.slice(0, 100);

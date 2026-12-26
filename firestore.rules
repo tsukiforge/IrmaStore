@@ -78,6 +78,12 @@ service cloud.firestore {
         (prevStatus == 'Processing' && nextStatus in ['Completed', 'Cancelled']);
     }
 
+    function isValidPublicUntil(ts) {
+      return ts is timestamp &&
+        ts > request.time &&
+        ts <= request.time + duration.value(25, 'h');
+    }
+
     function isValidOrder(data, docId) {
       return data.keys().hasAll([
           'orderId', 'productId', 'productName', 'robux', 'price',
@@ -90,7 +96,7 @@ service cloud.firestore {
           'robloxUsername', 'maskedWhatsapp', 'status', 'adminNote',
           'paymentMethod', 'paymentGateway', 'paymentTransactionId',
           'qrString', 'qrImageUrl', 'paymentExpiryAt', 'paymentStatusRaw', 'paidAt',
-          'needsReview', 'reviewReason',
+          'needsReview', 'reviewReason', 'publicUntil',
           'createdAt', 'updatedAt'
         ]) &&
         data.orderId is string && data.orderId == docId &&
@@ -105,6 +111,7 @@ service cloud.firestore {
         (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 100000000)) &&
         (!('needsReview' in data) || data.needsReview is bool) &&
         (!('reviewReason' in data) || (data.reviewReason is string && data.reviewReason.size() <= 300)) &&
+        (!('publicUntil' in data) || data.publicUntil is timestamp) &&
         data.robloxUsername is string &&
         data.robloxUsername.size() >= 3 && data.robloxUsername.size() <= 20 &&
         data.robloxUsername.matches('^[a-zA-Z0-9_]+$') &&
@@ -360,9 +367,17 @@ service cloud.firestore {
       allow delete: if isValidId(productId) && isAdmin();
     }
 
-    // 3. Orders (Direct browser create with strict price/promo/store-open/status validation; direct get by Order ID)
+    // 3. Orders (Direct browser create with strict price/promo/store-open/status/publicUntil validation; public get valid for 24h)
     match /orders/{orderId} {
-      allow get: if isValidId(orderId);
+      allow get: if isValidId(orderId) && (
+        isAdmin() ||
+        (
+          resource != null &&
+          'publicUntil' in existing() &&
+          existing().publicUntil is timestamp &&
+          request.time < existing().publicUntil
+        )
+      );
       allow list: if isAdmin();
       allow create: if isValidId(orderId) &&
         !exists(/databases/$(database)/documents/orders/$(orderId)) &&
@@ -371,6 +386,8 @@ service cloud.firestore {
         incoming().adminNote == '' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        'publicUntil' in incoming() &&
+        isValidPublicUntil(incoming().publicUntil) &&
         !('paidAt' in incoming()) &&
         !('needsReview' in incoming()) &&
         !('reviewReason' in incoming()) &&
@@ -404,7 +421,11 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         isAllowedAdminOrderTransition(existing().status, incoming().status) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'needsReview', 'reviewReason', 'updatedAt']);
+        (
+          !incoming().diff(existing()).affectedKeys().hasAny(['publicUntil']) ||
+          isValidPublicUntil(incoming().publicUntil)
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'needsReview', 'reviewReason', 'publicUntil', 'updatedAt']);
       allow delete: if isValidId(orderId) && isAdmin();
     }
 

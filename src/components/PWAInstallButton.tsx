@@ -103,7 +103,7 @@ export function PWAInstallButton({
                     browser.
                   </li>
                 </ol>
-                <p className="text-xs text-[#877D99]">
+                <p className="text-xs text-[#6E6482]">
                   Setelah di-install, ArmettStore langsung muncul di layar utama dan bisa dibuka tanpa
                   address bar browser.
                 </p>

@@ -20,6 +20,21 @@ const SHORT_MONTHS_ID = [
   'Des',
 ];
 
+const SHORT_MONTHS_EN = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
 function pad2(num: number): string {
   return String(Math.max(0, Math.floor(num))).padStart(2, '0');
 }
@@ -28,9 +43,9 @@ export function isFlashSalePromo(promoCode?: string | null): boolean {
   return promoCode === FLASH_SALE_DOC_ID;
 }
 
-export function getPromoDisplayLabel(promoCode?: string | null): string {
+export function getPromoDisplayLabel(promoCode?: string | null, lang: 'id' | 'en' = 'id'): string {
   if (!promoCode) return '';
-  if (isFlashSalePromo(promoCode)) return 'Diskon Cepat';
+  if (isFlashSalePromo(promoCode)) return lang === 'en' ? 'Flash Sale' : 'Diskon Cepat';
   return promoCode;
 }
 
@@ -127,7 +142,11 @@ export function parseWibDateTimeInput(dateStr: string, timeStr: string): Date | 
   return parsed;
 }
 
-export function formatFlashSaleEndText(endsAt: unknown, now: Date = new Date()): string {
+export function formatFlashSaleEndText(
+  endsAt: unknown,
+  now: Date = new Date(),
+  lang: 'id' | 'en' = 'id'
+): string {
   const endMs = toMillis(endsAt);
   if (endMs === null) return '';
 
@@ -137,6 +156,17 @@ export function formatFlashSaleEndText(endsAt: unknown, now: Date = new Date()):
     endParts.year === nowParts.year &&
     endParts.month === nowParts.month &&
     endParts.day === nowParts.day;
+
+  if (lang === 'en') {
+    if (sameDay && endParts.hour === 23 && endParts.minute === 59) {
+      return 'Ends today at 23:59 WIB';
+    }
+    if (sameDay) {
+      return `Ends today at ${pad2(endParts.hour)}:${pad2(endParts.minute)} WIB`;
+    }
+    const monthLabel = SHORT_MONTHS_EN[endParts.month - 1] || String(endParts.month);
+    return `Ends ${endParts.day} ${monthLabel} at ${pad2(endParts.hour)}:${pad2(endParts.minute)} WIB`;
+  }
 
   if (sameDay && endParts.hour === 23 && endParts.minute === 59) {
     return 'Berakhir hari ini jam 23.59';
@@ -224,9 +254,11 @@ export function selectBestPromo(params: {
   flashSale: PromoRecord | null;
   manualPromo: PromoRecord | null;
   nowMs?: number;
+  lang?: 'id' | 'en';
 }): BestPromoSelection {
   const { subtotal, robux, flashSale, manualPromo } = params;
   const nowMs = params.nowMs ?? Date.now();
+  const lang = params.lang ?? 'id';
 
   const flashResult = getActiveFlashSaleForPackage(flashSale, robux, subtotal, nowMs);
   const flashSaleDiscount = flashResult ? flashResult.discountAmount : 0;
@@ -257,7 +289,10 @@ export function selectBestPromo(params: {
         appliedPromo: validManual,
         discountAmount: manualDiscount,
         source: 'manual',
-        notice: `Kode ${validManual.code} memberi diskon lebih besar daripada Diskon Cepat ${flashResult.promo.discountValue}%, jadi kode tersebut yang dipakai (hanya 1 diskon per pesanan).`,
+        notice:
+          lang === 'en'
+            ? `Code ${validManual.code} gives a bigger discount than the ${flashResult.promo.discountValue}% Flash Sale, so that code is applied (only 1 discount per order).`
+            : `Kode ${validManual.code} memberi diskon lebih besar daripada Diskon Cepat ${flashResult.promo.discountValue}%, jadi kode tersebut yang dipakai (hanya 1 diskon per pesanan).`,
         flashSaleDiscount,
         manualDiscount,
       };
@@ -267,7 +302,10 @@ export function selectBestPromo(params: {
         appliedPromo: flashResult.promo,
         discountAmount: flashSaleDiscount,
         source: 'flash-sale',
-        notice: `Diskon Cepat ${flashResult.promo.discountValue}% memberi potongan lebih besar daripada kode ${validManual.code}, jadi Diskon Cepat otomatis dipakai.`,
+        notice:
+          lang === 'en'
+            ? `The ${flashResult.promo.discountValue}% Flash Sale gives a bigger discount than code ${validManual.code}, so the Flash Sale is automatically applied.`
+            : `Diskon Cepat ${flashResult.promo.discountValue}% memberi potongan lebih besar daripada kode ${validManual.code}, jadi Diskon Cepat otomatis dipakai.`,
         flashSaleDiscount,
         manualDiscount,
       };
@@ -276,7 +314,10 @@ export function selectBestPromo(params: {
       appliedPromo: flashResult.promo,
       discountAmount: flashSaleDiscount,
       source: 'flash-sale',
-      notice: `Diskon Cepat ${flashResult.promo.discountValue}% sama besarnya dengan kode ${validManual.code}, jadi Diskon Cepat otomatis dipakai.`,
+      notice:
+        lang === 'en'
+          ? `The ${flashResult.promo.discountValue}% Flash Sale matches code ${validManual.code}, so the Flash Sale is automatically applied.`
+          : `Diskon Cepat ${flashResult.promo.discountValue}% sama besarnya dengan kode ${validManual.code}, jadi Diskon Cepat otomatis dipakai.`,
       flashSaleDiscount,
       manualDiscount,
     };

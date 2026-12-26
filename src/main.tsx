@@ -24,10 +24,17 @@ if (shouldRedirectToCanonical) {
   }
 } else {
   if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-    try {
-      registerSW({ immediate: true });
-    } catch {
-      // Ignore SW registration failures in restricted contexts
+    const startSw = () => {
+      try {
+        registerSW({ immediate: false });
+      } catch {
+        // Ignore SW registration failures in restricted contexts
+      }
+    };
+    if (document.readyState === 'complete') {
+      startSw();
+    } else {
+      window.addEventListener('load', startSw, { once: true });
     }
   }
 

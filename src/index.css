@@ -16,7 +16,7 @@
   --color-ink-900: #221b30;
   --color-ink-700: #403652;
   --color-ink-500: #625874;
-  --color-ink-400: #877d99;
+  --color-ink-400: #6e6482;
 }
 
 @layer base {
@@ -37,6 +37,19 @@
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer utilities {
+  .font-accent-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hero-title-mono {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    letter-spacing: -0.025em;
   }
 }
 

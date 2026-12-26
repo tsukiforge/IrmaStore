@@ -12,7 +12,6 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'favicon-48x48.png', 'icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
           lang: 'id',
@@ -71,7 +70,13 @@ export default defineConfig(() => {
           importScripts: ['/sw-notifications.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/assets/aistudio/**', 'googlea2565c3f37126c92.html'],
+          globIgnores: [
+            '**/assets/aistudio/**',
+            '**/src/assets/**',
+            '**/images/**',
+            'googlea2565c3f37126c92.html',
+            'og-image.png',
+          ],
           navigateFallbackDenylist: [
             /^\/api\//,
             /^\/__\//,
@@ -80,6 +85,20 @@ export default defineConfig(() => {
             /^\/googlea2565c3f37126c92\.html$/,
           ],
           runtimeCaching: [
+            {
+              urlPattern: /\/images\/.*\.webp$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'store-images-cache',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -134,6 +153,24 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      rolldownOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/firebase/firestore') || id.includes('node_modules/@firebase/firestore')) {
+              return 'vendor-firestore';
+            }
+            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom') || id.includes('node_modules/react-router')) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),

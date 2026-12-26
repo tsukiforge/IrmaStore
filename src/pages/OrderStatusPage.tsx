@@ -9,7 +9,9 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   ExternalLink,
+  Globe,
   MessageCircle,
   QrCode,
   RefreshCw,
@@ -34,6 +36,7 @@ import {
   formatIDR,
   formatMYR,
   formatTimestamp,
+  formatWhatsappForUrl,
   getStatusLabel,
   getStatusStyle,
 } from '../utils/format';
@@ -44,8 +47,19 @@ import {
   hasPaidWaRedirected,
   markPaidWaRedirected,
 } from '../utils/operationalHours';
+import {
+  formatWibDateTime,
+  isOrderPubliclyExpired,
+  publicUntilToMs,
+  readSavedOrders,
+  removeOrderEntry,
+  SavedOrderEntry,
+  saveOrderEntry,
+} from '../utils/orderExpiry';
+import { saveOrderReceipt } from '../utils/orderReceipt';
 import { subscribeCurrentDeviceToWebPush } from '../utils/webPushClient';
 import { usePageMeta } from '../hooks/usePageMeta';
+import { useLanguage } from '../i18n/LanguageContext';
 
 function formatCountdown(remainingMs: number): string {
   const totalSec = Math.max(0, Math.floor(remainingMs / 1000));
@@ -55,7 +69,12 @@ function formatCountdown(remainingMs: number): string {
 }
 
 export function OrderStatusPage() {
-  usePageMeta({ title: 'Status Pesanan — ArmettStore', noindex: true });
+  const { lang, toggleLang } = useLanguage();
+  const isEn = lang === 'en';
+  usePageMeta({
+    title: isEn ? 'Order Status — ArmettStore' : 'Status Pesanan — ArmettStore',
+    noindex: true,
+  });
   const { orderId: routeOrderId } = useParams<{ orderId?: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -68,6 +87,10 @@ export function OrderStatusPage() {
   const [loading, setLoading] = useState(Boolean(routeOrderId));
   const [notFound, setNotFound] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [savedOrders, setSavedOrders] = useState<SavedOrderEntry[]>(() => readSavedOrders());
+  const [savingReceipt, setSavingReceipt] = useState(false);
+  const [receiptFeedback, setReceiptFeedback] = useState<string | null>(null);
+  const [showReceiptPrompt, setShowReceiptPrompt] = useState(false);
 
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [remainingMs, setRemainingMs] = useState<number>(0);
@@ -113,6 +136,11 @@ export function OrderStatusPage() {
     return () => unsub();
   }, []);
 
+  // Auto-prune saved orders older than 24h whenever the status page loads or route changes
+  useEffect(() => {
+    setSavedOrders(readSavedOrders());
+  }, [routeOrderId]);
+
   // Real-time Firestore listener for /pesanan/:orderId
   useEffect(() => {
     if (!routeOrderId) {
@@ -120,6 +148,8 @@ export function OrderStatusPage() {
       setNotFound(false);
       setLoading(false);
       setCheckMsg(null);
+      setShowReceiptPrompt(false);
+      setReceiptFeedback(null);
       prevStatusRef.current = null;
       return;
     }
@@ -135,6 +165,8 @@ export function OrderStatusPage() {
     setLoading(true);
     setNotFound(false);
     setCheckMsg(null);
+    setShowReceiptPrompt(false);
+    setReceiptFeedback(null);
     prevStatusRef.current = null;
 
     const unsubOrder = onSnapshot(
@@ -144,18 +176,29 @@ export function OrderStatusPage() {
         if (!snap.exists()) {
           setOrder(null);
           setNotFound(true);
+          setSavedOrders(removeOrderEntry(cleanId));
           return;
         }
         const data = { id: snap.id, ...snap.data() } as OrderRecord;
-        try {
-          localStorage.setItem('irmastore_last_order', data.orderId);
-        } catch {
-          // Ignore storage errors
+        if (isOrderPubliclyExpired(data.publicUntil)) {
+          setOrder(null);
+          setNotFound(true);
+          setSavedOrders(removeOrderEntry(cleanId));
+          return;
+        }
+        const untilMs = publicUntilToMs(data.publicUntil);
+        if (untilMs !== null) {
+          setSavedOrders(saveOrderEntry(data.orderId, untilMs));
         }
         if (prevStatusRef.current && prevStatusRef.current !== data.status) {
+          if (data.status === 'Paid' || data.status === 'Completed') {
+            setShowReceiptPrompt(true);
+          }
           void showBrowserNotification(
-            `Status Pesanan ${data.orderId}`,
-            `Status berubah menjadi: ${getStatusLabel(data.status)}`,
+            isEn ? `Order Status ${data.orderId}` : `Status Pesanan ${data.orderId}`,
+            isEn
+              ? `Status updated to: ${getStatusLabel(data.status, 'en')}`
+              : `Status berubah menjadi: ${getStatusLabel(data.status, 'id')}`,
             {
               url: `/pesanan/${encodeURIComponent(data.orderId)}`,
               tag: `order-status-${data.orderId}-${data.status}`,
@@ -171,13 +214,14 @@ export function OrderStatusPage() {
         setLoading(false);
         setOrder(null);
         setNotFound(true);
+        setSavedOrders(removeOrderEntry(cleanId));
       }
     );
 
     return () => {
       unsubOrder();
     };
-  }, [routeOrderId]);
+  }, [routeOrderId, isEn]);
 
   // Generate QR code image locally from qrString
   useEffect(() => {
@@ -313,8 +357,11 @@ export function OrderStatusPage() {
     };
   }, []);
 
-  const scheduleNotice = getOperationalScheduleNotice(new Date(), { openHour, closeHour });
-  const effectiveOperationalNotice = navOperationalNotice || scheduleNotice.message;
+  const scheduleNotice = getOperationalScheduleNotice(new Date(), { openHour, closeHour }, lang);
+  const waOperationalNotice =
+    navOperationalNotice ||
+    getOperationalScheduleNotice(new Date(), { openHour, closeHour }, 'id').message;
+  const effectiveOperationalNotice = scheduleNotice.message;
 
   const hasExpiryTimestamp = Boolean(
     order?.paymentExpiryAt && Number.isFinite(new Date(order.paymentExpiryAt).getTime())
@@ -359,6 +406,47 @@ export function OrderStatusPage() {
     }
   };
 
+  const handleSaveReceipt = async () => {
+    if (!order || savingReceipt) return;
+    setSavingReceipt(true);
+    setReceiptFeedback(null);
+    try {
+      const outcome = await saveOrderReceipt({ order, lang });
+      if (outcome === 'shared') {
+        setReceiptFeedback(
+          isEn ? 'Order receipt ready to share or save.' : 'Bukti pesanan siap dibagikan atau disimpan.'
+        );
+      } else if (outcome === 'downloaded') {
+        setReceiptFeedback(
+          isEn
+            ? `Saved as armettstore-${order.orderId}.png`
+            : `Tersimpan sebagai armettstore-${order.orderId}.png`
+        );
+      }
+    } catch {
+      setReceiptFeedback(
+        isEn
+          ? 'Could not create the receipt image. Please try again.'
+          : 'Gagal membuat gambar bukti pesanan. Silakan coba lagi.'
+      );
+    } finally {
+      setSavingReceipt(false);
+    }
+  };
+
+  const expiredAdminWaUrl = `https://wa.me/${formatWhatsappForUrl(
+    adminWhatsapp || '62895406016635'
+  )}?text=${encodeURIComponent(
+    routeOrderId
+      ? `Halo Admin ${storeName}, saya ingin menanyakan pesanan dengan Order ID ${routeOrderId.trim().toUpperCase()}.`
+      : `Halo Admin ${storeName}, saya ingin menanyakan detail pesanan saya.`
+  )}`;
+
+  const showSaveReceiptBanner = Boolean(
+    order && (showReceiptPrompt || order.status === 'Paid' || order.status === 'Completed')
+  );
+  const publicUntilWibLabel = order?.publicUntil ? formatWibDateTime(order.publicUntil, lang) : '';
+
   const handleRecheckPayment = async () => {
     if (!order) return;
     setCheckingPayment(true);
@@ -367,20 +455,35 @@ export function OrderStatusPage() {
       const res = await fetch(`/api/payment/status?orderId=${encodeURIComponent(order.orderId)}`);
       const data = (await res.json()) as { status?: OrderStatus; error?: string };
       if (!res.ok) {
-        setCheckMsg(data.error || 'Gagal memeriksa status pembayaran.');
+        setCheckMsg(
+          data.error ||
+            (isEn ? 'Failed to check payment status.' : 'Gagal memeriksa status pembayaran.')
+        );
         return;
       }
       if (data.status === 'Paid' || data.status === 'Processing' || data.status === 'Completed') {
-        setCheckMsg('Pembayaran berhasil dikonfirmasi!');
+        setCheckMsg(
+          isEn ? 'Payment successfully confirmed!' : 'Pembayaran berhasil dikonfirmasi!'
+        );
       } else if (data.status === 'Cancelled') {
-        setCheckMsg('Pembayaran telah kedaluwarsa atau dibatalkan.');
+        setCheckMsg(
+          isEn
+            ? 'Payment has expired or been cancelled.'
+            : 'Pembayaran telah kedaluwarsa atau dibatalkan.'
+        );
       } else {
         setCheckMsg(
-          'Pembayaran masih menunggu. Jika sudah scan, tunggu beberapa detik lalu cek ulang.'
+          isEn
+            ? 'Payment is still pending. If you have already scanned QRIS, wait a few seconds and check again.'
+            : 'Pembayaran masih menunggu. Jika sudah scan, tunggu beberapa detik lalu cek ulang.'
         );
       }
     } catch {
-      setCheckMsg('Tidak dapat memeriksa status saat ini. Coba lagi sebentar.');
+      setCheckMsg(
+        isEn
+          ? 'Unable to check status right now. Please try again shortly.'
+          : 'Tidak dapat memeriksa status saat ini. Coba lagi sebentar.'
+      );
     } finally {
       setCheckingPayment(false);
     }
@@ -392,15 +495,15 @@ export function OrderStatusPage() {
         type="text"
         value={inputCode}
         onChange={(e) => setInputCode(e.target.value.toUpperCase())}
-        placeholder="Order ID (cth: ARM-261220-AB12C)"
-        className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-white text-base sm:text-sm font-mono text-[#221B30] placeholder:text-[#877D99] placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
+        placeholder={isEn ? 'Order ID (e.g. ARM-261220-AB12C)' : 'Order ID (cth: ARM-261220-AB12C)'}
+        className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#E8DFF5] bg-white text-base sm:text-sm font-accent-mono text-[#221B30] placeholder:text-[#6E6482] placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-[#7C5CBF]/30 focus:border-[#7C5CBF]"
       />
       <button
         type="submit"
         className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#7C5CBF] text-white text-sm font-medium hover:bg-[#6A4BAE] transition-colors shrink-0 cursor-pointer"
       >
         <Search className="w-4 h-4" />
-        <span>Cari</span>
+        <span>{isEn ? 'Find' : 'Cari'}</span>
       </button>
     </form>
   );
@@ -415,27 +518,56 @@ export function OrderStatusPage() {
             className="inline-flex items-center gap-1.5 text-sm font-medium text-[#403652] hover:text-[#221B30] py-1.5 pr-2 -ml-1 rounded-lg hover:bg-[#F3EFFA] transition-colors shrink-0"
           >
             <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>Beranda</span>
+            <span>{isEn ? 'Home' : 'Beranda'}</span>
           </Link>
           <p className="font-display text-sm sm:text-base font-bold text-[#221B30] truncate">
-            Status Pesanan
+            {isEn ? 'Order Status' : 'Status Pesanan'}
           </p>
-          <div className="w-16 shrink-0" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={toggleLang}
+            aria-label={isEn ? 'Ganti bahasa ke Indonesia' : 'Switch language to English'}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E8DFF5] bg-white text-[11px] font-semibold text-[#403652] hover:bg-[#F3EFFA] cursor-pointer shrink-0"
+          >
+            <Globe className="w-3.5 h-3.5 text-[#7C5CBF]" />
+            <span>{isEn ? 'ID' : 'EN'}</span>
+          </button>
         </div>
       </header>
 
       <main className="flex-1 w-full max-w-lg mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-4">
-        {/* Show search form prominently when on /pesanan or when order isn't found */}
+        {/* Show search form prominently when on /pesanan or when order isn't found / expired */}
         {(!routeOrderId || notFound) && (
           <div className="bg-white border border-[#E8DFF5] rounded-2xl p-4 sm:p-5 space-y-3">
             <div>
-              <h1 className="font-display text-lg font-bold text-[#221B30]">Cek Status Pesanan</h1>
+              <h1 className="font-display text-lg font-bold text-[#221B30]">
+                {isEn ? 'Track Order Status' : 'Cek Status Pesanan'}
+              </h1>
               <p className="text-xs text-[#625874] mt-0.5 leading-relaxed">
-                Masukkan Order ID unik untuk melihat kode QRIS, status terbaru, atau mengirim bukti
-                pembayaran.
+                {isEn
+                  ? 'Enter your unique Order ID to view the latest status (available for 24 hours after the latest status update).'
+                  : 'Masukkan Order ID unik untuk melihat status terbaru (tersedia 24 jam setelah status terakhir).'}
               </p>
             </div>
             {searchForm}
+            {!routeOrderId && savedOrders.length > 0 && (
+              <div className="pt-2 border-t border-[#E8DFF5] space-y-2">
+                <p className="text-[11px] font-medium text-[#625874]">
+                  {isEn ? 'Recent orders on this device' : 'Pesanan aktif di perangkat ini'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {savedOrders.map((item) => (
+                    <Link
+                      key={item.orderId}
+                      to={`/pesanan/${encodeURIComponent(item.orderId)}`}
+                      className="font-accent-mono text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#F3EFFA] text-[#543991] hover:bg-[#E8DFF5] transition-colors"
+                    >
+                      {item.orderId}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -446,46 +578,66 @@ export function OrderStatusPage() {
             className="w-full min-h-[40px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#F3EFFA] text-[#543991] text-xs font-medium hover:bg-[#E8DFF5] transition-colors cursor-pointer"
           >
             <Bell className="w-3.5 h-3.5 shrink-0" />
-            <span>Aktifkan notifikasi browser untuk perubahan status</span>
+            <span>
+              {isEn
+                ? 'Enable browser notifications for status updates'
+                : 'Aktifkan notifikasi browser untuk perubahan status'}
+            </span>
           </button>
         )}
 
         {loading && (
           <div className="bg-white border border-[#E8DFF5] rounded-2xl p-10 text-center text-sm text-[#625874]">
-            Memeriksa status pesanan...
+            {isEn ? 'Checking order status...' : 'Memeriksa status pesanan...'}
           </div>
         )}
 
         {!loading && routeOrderId && notFound && (
-          <div className="bg-white border border-[#E8DFF5] rounded-2xl p-6 text-center space-y-2">
-            <p className="text-sm font-semibold text-[#221B30]">Pesanan tidak ditemukan</p>
-            <p className="text-xs text-[#625874] leading-relaxed">
-              Pastikan Order ID{' '}
-              <span className="font-mono font-semibold text-[#221B30]">
-                {routeOrderId.toUpperCase()}
-              </span>{' '}
-              sesuai dengan kode unik saat kamu membuat pesanan.
-            </p>
+          <div className="bg-white border border-[#E8DFF5] rounded-2xl p-6 text-center space-y-4">
+            <div className="space-y-1.5">
+              <p className="text-sm font-semibold text-[#221B30]">
+                {isEn ? 'Order details unavailable' : 'Detail pesanan tidak lagi tersedia'}
+              </p>
+              <p className="text-xs text-[#625874] leading-relaxed">
+                {isEn
+                  ? 'Order details are only shown for 24 hours after the last status update. Contact admin with your Order ID if you have any questions.'
+                  : 'Detail pesanan hanya ditampilkan 24 jam setelah status terakhir. Hubungi admin dengan Order ID bila ada pertanyaan.'}
+              </p>
+              <p className="font-accent-mono text-xs font-semibold text-[#403652] pt-1">
+                Order ID: {routeOrderId.toUpperCase()}
+              </p>
+            </div>
+            <a
+              href={expiredAdminWaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#15803D] text-white text-sm font-semibold hover:bg-[#166534] transition-colors"
+            >
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              <span>{isEn ? 'Chat Admin' : 'Chat Admin'}</span>
+            </a>
           </div>
         )}
 
         {!loading && order && (
           <div className="space-y-4">
             {/* Order ID + Live Status Header Card */}
-            <div className="rounded-2xl bg-[#F3EFFA] border border-[#E8DFF5] p-4 space-y-2">
+            <div className="rounded-2xl bg-[#F3EFFA] border border-[#E8DFF5] p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-[#625874]">Order ID Unik</span>
+                <span className="text-xs text-[#625874]">
+                  {isEn ? 'Unique Order ID' : 'Order ID Unik'}
+                </span>
                 <button
                   type="button"
                   onClick={() => void handleCopyOrderId()}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-[#7C5CBF] hover:text-[#543991] cursor-pointer"
                 >
                   {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? 'Tersalin' : 'Salin Kode'}
+                  {copied ? (isEn ? 'Copied' : 'Tersalin') : isEn ? 'Copy Code' : 'Salin Kode'}
                 </button>
               </div>
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h1 className="font-mono text-base sm:text-lg font-bold text-[#221B30] tracking-wide break-all">
+                <h1 className="font-accent-mono text-base sm:text-lg font-bold text-[#221B30] tracking-wide break-all">
                   {order.orderId}
                 </h1>
                 <span
@@ -493,10 +645,62 @@ export function OrderStatusPage() {
                     order.status
                   )}`}
                 >
-                  {getStatusLabel(order.status)}
+                  {getStatusLabel(order.status, lang)}
                 </span>
               </div>
+              {publicUntilWibLabel && (
+                <p className="text-xs text-[#403652] leading-relaxed pt-1 border-t border-[#E0D4F2]">
+                  {isEn
+                    ? `This page is available until ${publicUntilWibLabel}. Save your order receipt.`
+                    : `Halaman ini tersedia sampai ${publicUntilWibLabel}. Simpan bukti pesananmu.`}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleSaveReceipt()}
+                disabled={savingReceipt}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-white border border-[#E0D4F2] text-[#543991] text-sm font-semibold hover:bg-[#FAF9FC] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>
+                  {savingReceipt
+                    ? isEn
+                      ? 'Preparing image...'
+                      : 'Menyiapkan gambar...'
+                    : isEn
+                      ? 'Save Receipt (Image)'
+                      : 'Simpan Bukti (Gambar)'}
+                </span>
+              </button>
+              {receiptFeedback && (
+                <p className="text-xs text-[#543991] text-center font-medium">{receiptFeedback}</p>
+              )}
             </div>
+
+            {/* Automatic save-receipt banner when status becomes Paid or Completed */}
+            {showSaveReceiptBanner && (
+              <div className="rounded-2xl bg-[#EDE7F8] border border-[#D4C2EE] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <p className="text-sm font-semibold text-[#221B30]">
+                    {isEn ? 'Save your order receipt' : 'Simpan bukti pesananmu'}
+                  </p>
+                  <p className="text-xs text-[#403652] leading-relaxed">
+                    {isEn
+                      ? 'Keep this PNG receipt on your device before the 24-hour link expires.'
+                      : 'Simpan gambar bukti PNG di perangkatmu sebelum tautan 24 jam ini kedaluwarsa.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveReceipt()}
+                  disabled={savingReceipt}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#7C5CBF] text-white text-xs font-semibold hover:bg-[#6A4BAE] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isEn ? 'Save Receipt (Image)' : 'Simpan Bukti (Gambar)'}</span>
+                </button>
+              </div>
+            )}
 
             {/* Paid / Processing / Completed Success Banner + WIB Operational Hours */}
             {isPaidOrFurther && (
@@ -504,11 +708,17 @@ export function OrderStatusPage() {
                 <div className="flex items-start gap-2.5 text-[#14532D]">
                   <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-[#166534]" />
                   <div className="space-y-1 text-xs min-w-0">
-                    <p className="text-sm font-semibold">Pembayaran QRIS berhasil diterima!</p>
+                    <p className="text-sm font-semibold">
+                      {isEn
+                        ? 'QRIS payment received successfully!'
+                        : 'Pembayaran QRIS berhasil diterima!'}
+                    </p>
                     <p className="leading-relaxed">{effectiveOperationalNotice}</p>
                     {order.status === 'Paid' && redirectCountdown !== null && (
-                      <p className="font-semibold text-[#166534] pt-0.5">
-                        Mengarahkan otomatis ke WhatsApp admin dalam {redirectCountdown} detik...
+                      <p className="font-accent-mono font-semibold text-[#166534] pt-0.5">
+                        {isEn
+                          ? `Redirecting automatically to admin WhatsApp in ${redirectCountdown} seconds...`
+                          : `Mengarahkan otomatis ke WhatsApp admin dalam ${redirectCountdown} detik...`}
                       </p>
                     )}
                   </div>
@@ -528,7 +738,7 @@ export function OrderStatusPage() {
                     price: order.price,
                     promoCode: order.promoCode,
                     discountAmount: order.discountAmount,
-                    operationalNotice: effectiveOperationalNotice,
+                    operationalNotice: waOperationalNotice,
                     storeName,
                   })}
                   onClick={() => {
@@ -537,13 +747,19 @@ export function OrderStatusPage() {
                     redirectTriggeredForRef.current = order.orderId;
                     setRedirectCountdown(null);
                   }}
-                  className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-[#16A34A] text-white text-sm sm:text-base font-bold hover:bg-[#15803D] transition-colors text-center shadow-xs"
+                  className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-[#15803D] text-white text-sm sm:text-base font-bold hover:bg-[#166534] transition-colors text-center shadow-xs"
                 >
                   <MessageCircle className="w-5 h-5 shrink-0" />
-                  <span>Kirim Bukti Pembayaran ke WhatsApp (wajib)</span>
+                  <span>
+                    {isEn
+                      ? 'Send Payment Proof via WhatsApp (required)'
+                      : 'Kirim Bukti Pembayaran ke WhatsApp (wajib)'}
+                  </span>
                 </a>
                 <p className="text-xs text-center font-semibold text-[#166534]">
-                  Pesanan diproses setelah bukti dikirim.
+                  {isEn
+                    ? 'Orders are processed once payment proof is sent.'
+                    : 'Pesanan diproses setelah bukti dikirim.'}
                 </p>
               </div>
             )}
@@ -558,12 +774,16 @@ export function OrderStatusPage() {
                   </span>
                   {hasExpiryTimestamp && (
                     <span
-                      className={`inline-flex items-center gap-1 font-mono font-semibold tabular-nums shrink-0 ${
+                      className={`inline-flex items-center gap-1 font-accent-mono font-semibold shrink-0 ${
                         isQrExpired ? 'text-[#991B1B]' : 'text-[#92400E]'
                       }`}
                     >
                       <Clock className="w-3.5 h-3.5" />
-                      {isQrExpired ? 'Kedaluwarsa' : formatCountdown(remainingMs)}
+                      {isQrExpired
+                        ? isEn
+                          ? 'Expired'
+                          : 'Kedaluwarsa'
+                        : formatCountdown(remainingMs)}
                     </span>
                   )}
                 </div>
@@ -572,30 +792,33 @@ export function OrderStatusPage() {
                   qrDataUrl ? (
                     <img
                       src={qrDataUrl}
-                      alt={`QRIS Pembayaran ${order.orderId}`}
+                      alt={isEn ? `QRIS Payment ${order.orderId}` : `QRIS Pembayaran ${order.orderId}`}
                       className="w-56 max-w-full aspect-square rounded-xl bg-white p-2 border border-[#E8DFF5]"
                     />
                   ) : (
                     <img
                       src={order.qrImageUrl || ''}
-                      alt={`QRIS Pembayaran ${order.orderId}`}
+                      alt={isEn ? `QRIS Payment ${order.orderId}` : `QRIS Pembayaran ${order.orderId}`}
                       referrerPolicy="no-referrer"
                       className="w-56 max-w-full aspect-square rounded-xl bg-white p-2 border border-[#E8DFF5] object-contain"
                     />
                   )
                 ) : (
                   <div className="w-full rounded-xl bg-[#FEE2E2] border border-[#FECACA] p-4 text-xs text-[#991B1B] leading-relaxed">
-                    Waktu pembayaran QRIS telah habis. Tekan Cek Status Pembayaran untuk memastikan
-                    atau buat pesanan baru.
+                    {isEn
+                      ? 'QRIS payment time has expired. Tap Check Payment Status to verify or create a new order.'
+                      : 'Waktu pembayaran QRIS telah habis. Tekan Cek Status Pembayaran untuk memastikan atau buat pesanan baru.'}
                   </div>
                 )}
 
                 <div className="space-y-0.5">
-                  <p className="text-xs text-[#625874]">Nominal Exact Bayar</p>
-                  <p className="font-mono text-2xl font-bold text-[#7C5CBF] tabular-nums">
+                  <p className="text-xs text-[#625874]">
+                    {isEn ? 'Exact Payment Amount' : 'Nominal Exact Bayar'}
+                  </p>
+                  <p className="font-accent-mono text-2xl font-bold text-[#7C5CBF]">
                     {formatIDR(order.price)}
                   </p>
-                  <p className="font-mono text-[11px] text-[#877D99] tabular-nums">
+                  <p className="font-accent-mono text-[11px] text-[#6E6482]">
                     ≈ {formatMYR(order.price)} (MYR)
                   </p>
                 </div>
@@ -607,7 +830,13 @@ export function OrderStatusPage() {
                   className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-[#E8DFF5] bg-[#FAF9FC] text-sm font-medium text-[#543991] hover:bg-[#F3EFFA] disabled:opacity-60 transition-colors cursor-pointer"
                 >
                   <RefreshCw className={`w-4 h-4 ${checkingPayment ? 'animate-spin' : ''}`} />
-                  {checkingPayment ? 'Memeriksa...' : 'Cek Status Pembayaran'}
+                  {checkingPayment
+                    ? isEn
+                      ? 'Checking...'
+                      : 'Memeriksa...'
+                    : isEn
+                      ? 'Check Payment Status'
+                      : 'Cek Status Pembayaran'}
                 </button>
 
                 {checkMsg && <p className="text-xs text-[#403652] leading-relaxed">{checkMsg}</p>}
@@ -626,14 +855,19 @@ export function OrderStatusPage() {
                   })}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-[#16A34A] text-white text-sm sm:text-base font-bold hover:bg-[#15803D] transition-colors text-center shadow-xs"
+                  className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-[#15803D] text-white text-sm sm:text-base font-bold hover:bg-[#166534] transition-colors text-center shadow-xs"
                 >
                   <MessageCircle className="w-5 h-5 shrink-0" />
-                  <span>Konfirmasi & Bayar via WhatsApp Admin</span>
+                  <span>
+                    {isEn
+                      ? 'Confirm & Pay via Admin WhatsApp'
+                      : 'Konfirmasi & Bayar via WhatsApp Admin'}
+                  </span>
                 </a>
                 <p className="text-xs text-center text-[#625874] leading-relaxed">
-                  Pesanan sudah tercatat di sistem. Kirim pesan WhatsApp di atas ke admin untuk
-                  instruksi pembayaran.
+                  {isEn
+                    ? 'Your order has been saved. Send the WhatsApp message above to admin for payment instructions.'
+                    : 'Pesanan sudah tercatat di sistem. Kirim pesan WhatsApp di atas ke admin untuk instruksi pembayaran.'}
                 </p>
               </div>
             ) : null}
@@ -643,8 +877,9 @@ export function OrderStatusPage() {
               <div className="rounded-2xl bg-[#FEE2E2] border border-[#FECACA] p-4 text-xs text-[#991B1B] flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span className="leading-relaxed">
-                  Pesanan ini dibatalkan atau pembayaran QRIS telah kedaluwarsa. Silakan kembali ke
-                  beranda dan buat pesanan baru jika ingin melanjutkan.
+                  {isEn
+                    ? 'This order was cancelled or the QRIS payment expired. Please return home and create a new order to continue.'
+                    : 'Pesanan ini dibatalkan atau pembayaran QRIS telah kedaluwarsa. Silakan kembali ke beranda dan buat pesanan baru jika ingin melanjutkan.'}
                 </span>
               </div>
             )}
@@ -666,28 +901,38 @@ export function OrderStatusPage() {
             {/* Order Details Summary */}
             <div className="rounded-2xl bg-white border border-[#E8DFF5] p-4 sm:p-5 space-y-2.5 text-sm">
               <div className="flex justify-between gap-3">
-                <span className="text-[#625874] shrink-0">Username Roblox</span>
+                <span className="text-[#625874] shrink-0">
+                  {isEn ? 'Roblox Username' : 'Username Roblox'}
+                </span>
                 <span className="font-medium text-[#221B30] truncate">@{order.robloxUsername}</span>
               </div>
               <div className="flex justify-between gap-3">
-                <span className="text-[#625874] shrink-0">Paket</span>
-                <span className="font-medium text-[#221B30] tabular-nums">
-                  {order.robux.toLocaleString('id-ID')} Robux
+                <span className="text-[#625874] shrink-0">{isEn ? 'Package' : 'Paket'}</span>
+                <span className="font-accent-mono font-medium text-[#221B30]">
+                  {order.robux.toLocaleString(isEn ? 'en-US' : 'id-ID')} Robux
                 </span>
               </div>
               {Boolean(order.discountAmount && order.discountAmount > 0) && (
                 <>
                   <div className="flex justify-between gap-3">
-                    <span className="text-[#625874] shrink-0">Harga asli</span>
-                    <span className="font-mono text-[#877D99] line-through tabular-nums">
+                    <span className="text-[#625874] shrink-0">
+                      {isEn ? 'Original price' : 'Harga asli'}
+                    </span>
+                    <span className="font-accent-mono text-[#6E6482] line-through">
                       {formatIDR(order.price + (order.discountAmount || 0))}
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
                     <span className="text-[#625874] shrink-0">
-                      Diskon ({order.promoCode === 'flash-sale' ? 'Diskon Cepat' : order.promoCode || 'Promo'})
+                      {isEn ? 'Discount' : 'Diskon'} (
+                      {order.promoCode === 'flash-sale'
+                        ? isEn
+                          ? 'Flash Sale'
+                          : 'Diskon Cepat'
+                        : order.promoCode || 'Promo'}
+                      )
                     </span>
-                    <span className="font-mono font-medium text-[#166534] tabular-nums">
+                    <span className="font-accent-mono font-medium text-[#166534]">
                       -{formatIDR(order.discountAmount || 0)}
                     </span>
                   </div>
@@ -695,7 +940,7 @@ export function OrderStatusPage() {
               )}
               <div className="flex justify-between gap-3">
                 <span className="text-[#625874] shrink-0">Total</span>
-                <span className="font-mono font-semibold text-[#221B30] tabular-nums">
+                <span className="font-accent-mono font-semibold text-[#221B30]">
                   {formatIDR(order.price)}
                 </span>
               </div>
@@ -708,28 +953,41 @@ export function OrderStatusPage() {
 
               {order.adminNote && (
                 <div className="pt-3 border-t border-[#E8DFF5]">
-                  <p className="text-xs text-[#625874] mb-1">Catatan dari Admin</p>
+                  <p className="text-xs text-[#625874] mb-1">
+                    {isEn ? 'Note from Admin' : 'Catatan dari Admin'}
+                  </p>
                   <p className="text-sm text-[#221B30] leading-relaxed">{order.adminNote}</p>
                 </div>
               )}
 
-              <p className="text-xs text-[#877D99] pt-1">
-                Diperbarui: {formatTimestamp(order.updatedAt)}
+              <p className="text-xs text-[#6E6482] pt-1">
+                {isEn ? 'Updated: ' : 'Diperbarui: '}
+                {formatTimestamp(order.updatedAt, lang)}
               </p>
             </div>
 
             {/* Status History */}
             <div className="rounded-2xl bg-white border border-[#E8DFF5] p-4 space-y-2 text-xs">
-              <p className="font-medium text-[#625874]">Riwayat Status</p>
+              <p className="font-medium text-[#625874]">
+                {isEn ? 'Status History' : 'Riwayat Status'}
+              </p>
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-[#221B30]">Pesanan Dibuat</span>
-                <span className="text-[#877D99] text-right">{formatTimestamp(order.createdAt)}</span>
+                <span className="font-semibold text-[#221B30]">
+                  {isEn ? 'Order Created' : 'Pesanan Dibuat'}
+                </span>
+                <span className="text-[#6E6482] text-right">
+                  {formatTimestamp(order.createdAt, lang)}
+                </span>
               </div>
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E8DFF5]">
                 <span className="font-semibold text-[#221B30]">
-                  Terkini: {getStatusLabel(order.status)}
+                  {isEn
+                    ? `Latest: ${getStatusLabel(order.status, 'en')}`
+                    : `Terkini: ${getStatusLabel(order.status, 'id')}`}
                 </span>
-                <span className="text-[#877D99] text-right">{formatTimestamp(order.updatedAt)}</span>
+                <span className="text-[#6E6482] text-right">
+                  {formatTimestamp(order.updatedAt, lang)}
+                </span>
               </div>
             </div>
 
@@ -753,20 +1011,30 @@ export function OrderStatusPage() {
                     className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#F3EFFA] text-[#543991] text-sm font-medium hover:bg-[#E8DFF5] transition-colors text-center"
                   >
                     <MessageCircle className="w-4 h-4 shrink-0" />
-                    <span>Chat WA agar lebih cepat (jika admin aktif)</span>
+                    <span>
+                      {isEn
+                        ? 'Chat on WA for faster processing (if admin is online)'
+                        : 'Chat WA agar lebih cepat (jika admin aktif)'}
+                    </span>
                     <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-80" />
                   </a>
                   <p className="text-xs text-center text-[#625874]">
                     {isPaidOrFurther
-                      ? 'Status diperbarui real-time. Simpan tautan halaman ini untuk memantau kapan saja.'
-                      : 'Status berubah otomatis setelah pembayaran terverifikasi.'}
+                      ? isEn
+                        ? 'Status updates in real time. Bookmark this page to check anytime.'
+                        : 'Status diperbarui real-time. Simpan tautan halaman ini untuk memantau kapan saja.'
+                      : isEn
+                        ? 'Status updates automatically once payment is verified.'
+                        : 'Status berubah otomatis setelah pembayaran terverifikasi.'}
                   </p>
                 </div>
               )}
 
             {/* Compact Order ID switcher at bottom so users can look up another order */}
             <div className="pt-2">
-              <p className="text-xs text-[#625874] mb-2">Cek Order ID lain</p>
+              <p className="text-xs text-[#625874] mb-2">
+                {isEn ? 'Check another Order ID' : 'Cek Order ID lain'}
+              </p>
               {searchForm}
             </div>
           </div>
